@@ -2124,18 +2124,18 @@ define void @fp_iv_used_in_gep_fsub(float %init, ptr noalias nocapture %A, float
 ; VEC4_INTERL1-NEXT:    [[DOTCAST5:%.*]] = sitofp i64 [[INDEX]] to float
 ; VEC4_INTERL1-NEXT:    [[TMP7:%.*]] = fmul fast float [[FPINC]], [[DOTCAST5]]
 ; VEC4_INTERL1-NEXT:    [[OFFSET_IDX:%.*]] = fsub fast float [[INIT]], [[TMP7]]
-; VEC4_INTERL1-NEXT:    [[TMP8:%.*]] = fadd fast float [[OFFSET_IDX]], [[FPINC]]
-; VEC4_INTERL1-NEXT:    [[TMP9:%.*]] = fmul fast float [[FPINC]], -2.000000e+00
-; VEC4_INTERL1-NEXT:    [[TMP10:%.*]] = fsub fast float [[OFFSET_IDX]], [[TMP9]]
-; VEC4_INTERL1-NEXT:    [[TMP11:%.*]] = fmul fast float [[FPINC]], -3.000000e+00
+; VEC4_INTERL1-NEXT:    [[TMP8:%.*]] = fsub fast float [[OFFSET_IDX]], [[FPINC]]
+; VEC4_INTERL1-NEXT:    [[TMP11:%.*]] = fmul fast float [[FPINC]], 2.000000e+00
 ; VEC4_INTERL1-NEXT:    [[TMP12:%.*]] = fsub fast float [[OFFSET_IDX]], [[TMP11]]
+; VEC4_INTERL1-NEXT:    [[TMP18:%.*]] = fmul fast float [[FPINC]], 3.000000e+00
+; VEC4_INTERL1-NEXT:    [[TMP20:%.*]] = fsub fast float [[OFFSET_IDX]], [[TMP18]]
 ; VEC4_INTERL1-NEXT:    [[TMP13:%.*]] = fptoui <4 x float> [[VEC_IND]] to <4 x i32>
 ; VEC4_INTERL1-NEXT:    [[TMP14:%.*]] = extractelement <4 x i32> [[TMP13]], i64 0
-; VEC4_INTERL1-NEXT:    [[TMP18:%.*]] = sext i32 [[TMP14]] to i64
-; VEC4_INTERL1-NEXT:    [[TMP19:%.*]] = getelementptr inbounds [4 x i8], ptr [[A]], i64 [[TMP18]]
+; VEC4_INTERL1-NEXT:    [[TMP28:%.*]] = sext i32 [[TMP14]] to i64
+; VEC4_INTERL1-NEXT:    [[TMP19:%.*]] = getelementptr inbounds [4 x i8], ptr [[A]], i64 [[TMP28]]
 ; VEC4_INTERL1-NEXT:    [[TMP15:%.*]] = extractelement <4 x i32> [[TMP13]], i64 1
-; VEC4_INTERL1-NEXT:    [[TMP20:%.*]] = sext i32 [[TMP15]] to i64
-; VEC4_INTERL1-NEXT:    [[TMP21:%.*]] = getelementptr inbounds [4 x i8], ptr [[A]], i64 [[TMP20]]
+; VEC4_INTERL1-NEXT:    [[TMP29:%.*]] = sext i32 [[TMP15]] to i64
+; VEC4_INTERL1-NEXT:    [[TMP21:%.*]] = getelementptr inbounds [4 x i8], ptr [[A]], i64 [[TMP29]]
 ; VEC4_INTERL1-NEXT:    [[TMP16:%.*]] = extractelement <4 x i32> [[TMP13]], i64 2
 ; VEC4_INTERL1-NEXT:    [[TMP22:%.*]] = sext i32 [[TMP16]] to i64
 ; VEC4_INTERL1-NEXT:    [[TMP23:%.*]] = getelementptr inbounds [4 x i8], ptr [[A]], i64 [[TMP22]]
@@ -2144,8 +2144,8 @@ define void @fp_iv_used_in_gep_fsub(float %init, ptr noalias nocapture %A, float
 ; VEC4_INTERL1-NEXT:    [[TMP25:%.*]] = getelementptr inbounds [4 x i8], ptr [[A]], i64 [[TMP24]]
 ; VEC4_INTERL1-NEXT:    store float [[OFFSET_IDX]], ptr [[TMP19]], align 4
 ; VEC4_INTERL1-NEXT:    store float [[TMP8]], ptr [[TMP21]], align 4
-; VEC4_INTERL1-NEXT:    store float [[TMP10]], ptr [[TMP23]], align 4
-; VEC4_INTERL1-NEXT:    store float [[TMP12]], ptr [[TMP25]], align 4
+; VEC4_INTERL1-NEXT:    store float [[TMP12]], ptr [[TMP23]], align 4
+; VEC4_INTERL1-NEXT:    store float [[TMP20]], ptr [[TMP25]], align 4
 ; VEC4_INTERL1-NEXT:    [[INDEX_NEXT]] = add nuw i64 [[INDEX]], 4
 ; VEC4_INTERL1-NEXT:    [[VEC_IND_NEXT]] = fsub fast <4 x float> [[VEC_IND]], [[BROADCAST_SPLAT4]]
 ; VEC4_INTERL1-NEXT:    [[TMP26:%.*]] = icmp eq i64 [[INDEX_NEXT]], [[N_VEC]]
@@ -2200,26 +2200,27 @@ define void @fp_iv_used_in_gep_fsub(float %init, ptr noalias nocapture %A, float
 ; VEC4_INTERL2-NEXT:    [[DOTCAST3:%.*]] = sitofp i64 [[INDEX]] to float
 ; VEC4_INTERL2-NEXT:    [[TMP7:%.*]] = fmul fast float [[FPINC]], [[DOTCAST3]]
 ; VEC4_INTERL2-NEXT:    [[OFFSET_IDX:%.*]] = fsub fast float [[INIT]], [[TMP7]]
-; VEC4_INTERL2-NEXT:    [[TMP8:%.*]] = fadd fast float [[OFFSET_IDX]], [[FPINC]]
-; VEC4_INTERL2-NEXT:    [[TMP9:%.*]] = fmul fast float [[FPINC]], -2.000000e+00
-; VEC4_INTERL2-NEXT:    [[TMP10:%.*]] = fsub fast float [[OFFSET_IDX]], [[TMP9]]
-; VEC4_INTERL2-NEXT:    [[TMP11:%.*]] = fmul fast float [[FPINC]], -3.000000e+00
-; VEC4_INTERL2-NEXT:    [[TMP12:%.*]] = fsub fast float [[OFFSET_IDX]], [[TMP11]]
-; VEC4_INTERL2-NEXT:    [[TMP13:%.*]] = fmul fast float [[FPINC]], 4.000000e+00
+; VEC4_INTERL2-NEXT:    [[TMP11:%.*]] = fsub fast float [[OFFSET_IDX]], [[FPINC]]
+; VEC4_INTERL2-NEXT:    [[TMP13:%.*]] = fmul fast float [[FPINC]], 2.000000e+00
 ; VEC4_INTERL2-NEXT:    [[TMP14:%.*]] = fsub fast float [[OFFSET_IDX]], [[TMP13]]
 ; VEC4_INTERL2-NEXT:    [[TMP15:%.*]] = fmul fast float [[FPINC]], 3.000000e+00
 ; VEC4_INTERL2-NEXT:    [[TMP16:%.*]] = fsub fast float [[OFFSET_IDX]], [[TMP15]]
-; VEC4_INTERL2-NEXT:    [[TMP17:%.*]] = fmul fast float [[FPINC]], 2.000000e+00
+; VEC4_INTERL2-NEXT:    [[TMP17:%.*]] = fmul fast float [[FPINC]], 4.000000e+00
 ; VEC4_INTERL2-NEXT:    [[TMP18:%.*]] = fsub fast float [[OFFSET_IDX]], [[TMP17]]
-; VEC4_INTERL2-NEXT:    [[TMP19:%.*]] = fsub fast float [[OFFSET_IDX]], [[FPINC]]
+; VEC4_INTERL2-NEXT:    [[TMP30:%.*]] = fmul fast float [[FPINC]], 5.000000e+00
+; VEC4_INTERL2-NEXT:    [[TMP32:%.*]] = fsub fast float [[OFFSET_IDX]], [[TMP30]]
+; VEC4_INTERL2-NEXT:    [[TMP33:%.*]] = fmul fast float [[FPINC]], 6.000000e+00
+; VEC4_INTERL2-NEXT:    [[TMP19:%.*]] = fsub fast float [[OFFSET_IDX]], [[TMP33]]
+; VEC4_INTERL2-NEXT:    [[TMP48:%.*]] = fmul fast float [[FPINC]], 7.000000e+00
+; VEC4_INTERL2-NEXT:    [[TMP49:%.*]] = fsub fast float [[OFFSET_IDX]], [[TMP48]]
 ; VEC4_INTERL2-NEXT:    [[TMP20:%.*]] = fptoui <4 x float> [[VEC_IND]] to <4 x i32>
 ; VEC4_INTERL2-NEXT:    [[TMP25:%.*]] = fptoui <4 x float> [[STEP_ADD]] to <4 x i32>
 ; VEC4_INTERL2-NEXT:    [[TMP21:%.*]] = extractelement <4 x i32> [[TMP20]], i64 0
-; VEC4_INTERL2-NEXT:    [[TMP30:%.*]] = sext i32 [[TMP21]] to i64
-; VEC4_INTERL2-NEXT:    [[TMP31:%.*]] = getelementptr inbounds [4 x i8], ptr [[A]], i64 [[TMP30]]
+; VEC4_INTERL2-NEXT:    [[TMP50:%.*]] = sext i32 [[TMP21]] to i64
+; VEC4_INTERL2-NEXT:    [[TMP31:%.*]] = getelementptr inbounds [4 x i8], ptr [[A]], i64 [[TMP50]]
 ; VEC4_INTERL2-NEXT:    [[TMP22:%.*]] = extractelement <4 x i32> [[TMP20]], i64 1
-; VEC4_INTERL2-NEXT:    [[TMP32:%.*]] = sext i32 [[TMP22]] to i64
-; VEC4_INTERL2-NEXT:    [[TMP33:%.*]] = getelementptr inbounds [4 x i8], ptr [[A]], i64 [[TMP32]]
+; VEC4_INTERL2-NEXT:    [[TMP51:%.*]] = sext i32 [[TMP22]] to i64
+; VEC4_INTERL2-NEXT:    [[TMP52:%.*]] = getelementptr inbounds [4 x i8], ptr [[A]], i64 [[TMP51]]
 ; VEC4_INTERL2-NEXT:    [[TMP23:%.*]] = extractelement <4 x i32> [[TMP20]], i64 2
 ; VEC4_INTERL2-NEXT:    [[TMP34:%.*]] = sext i32 [[TMP23]] to i64
 ; VEC4_INTERL2-NEXT:    [[TMP35:%.*]] = getelementptr inbounds [4 x i8], ptr [[A]], i64 [[TMP34]]
@@ -2239,13 +2240,13 @@ define void @fp_iv_used_in_gep_fsub(float %init, ptr noalias nocapture %A, float
 ; VEC4_INTERL2-NEXT:    [[TMP44:%.*]] = sext i32 [[TMP29]] to i64
 ; VEC4_INTERL2-NEXT:    [[TMP45:%.*]] = getelementptr inbounds [4 x i8], ptr [[A]], i64 [[TMP44]]
 ; VEC4_INTERL2-NEXT:    store float [[OFFSET_IDX]], ptr [[TMP31]], align 4
-; VEC4_INTERL2-NEXT:    store float [[TMP8]], ptr [[TMP33]], align 4
-; VEC4_INTERL2-NEXT:    store float [[TMP10]], ptr [[TMP35]], align 4
-; VEC4_INTERL2-NEXT:    store float [[TMP12]], ptr [[TMP37]], align 4
-; VEC4_INTERL2-NEXT:    store float [[TMP14]], ptr [[TMP39]], align 4
-; VEC4_INTERL2-NEXT:    store float [[TMP16]], ptr [[TMP41]], align 4
-; VEC4_INTERL2-NEXT:    store float [[TMP18]], ptr [[TMP43]], align 4
-; VEC4_INTERL2-NEXT:    store float [[TMP19]], ptr [[TMP45]], align 4
+; VEC4_INTERL2-NEXT:    store float [[TMP11]], ptr [[TMP52]], align 4
+; VEC4_INTERL2-NEXT:    store float [[TMP14]], ptr [[TMP35]], align 4
+; VEC4_INTERL2-NEXT:    store float [[TMP16]], ptr [[TMP37]], align 4
+; VEC4_INTERL2-NEXT:    store float [[TMP18]], ptr [[TMP39]], align 4
+; VEC4_INTERL2-NEXT:    store float [[TMP32]], ptr [[TMP41]], align 4
+; VEC4_INTERL2-NEXT:    store float [[TMP19]], ptr [[TMP43]], align 4
+; VEC4_INTERL2-NEXT:    store float [[TMP49]], ptr [[TMP45]], align 4
 ; VEC4_INTERL2-NEXT:    [[INDEX_NEXT]] = add nuw i64 [[INDEX]], 8
 ; VEC4_INTERL2-NEXT:    [[VEC_IND_NEXT]] = fsub fast <4 x float> [[STEP_ADD]], [[TMP5]]
 ; VEC4_INTERL2-NEXT:    [[TMP46:%.*]] = icmp eq i64 [[INDEX_NEXT]], [[N_VEC]]
@@ -2354,7 +2355,7 @@ define void @fp_iv_used_in_gep_fsub(float %init, ptr noalias nocapture %A, float
 ; VEC2_INTERL1_PRED_STORE-NEXT:    [[DOTCAST5:%.*]] = sitofp i64 [[INDEX]] to float
 ; VEC2_INTERL1_PRED_STORE-NEXT:    [[TMP7:%.*]] = fmul fast float [[FPINC]], [[DOTCAST5]]
 ; VEC2_INTERL1_PRED_STORE-NEXT:    [[OFFSET_IDX:%.*]] = fsub fast float [[INIT]], [[TMP7]]
-; VEC2_INTERL1_PRED_STORE-NEXT:    [[TMP8:%.*]] = fadd fast float [[OFFSET_IDX]], [[FPINC]]
+; VEC2_INTERL1_PRED_STORE-NEXT:    [[TMP8:%.*]] = fsub fast float [[OFFSET_IDX]], [[FPINC]]
 ; VEC2_INTERL1_PRED_STORE-NEXT:    [[TMP9:%.*]] = fptoui <2 x float> [[VEC_IND]] to <2 x i32>
 ; VEC2_INTERL1_PRED_STORE-NEXT:    [[TMP10:%.*]] = extractelement <2 x i32> [[TMP9]], i64 0
 ; VEC2_INTERL1_PRED_STORE-NEXT:    [[TMP12:%.*]] = sext i32 [[TMP10]] to i64
