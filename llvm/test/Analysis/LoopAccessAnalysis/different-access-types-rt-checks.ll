@@ -160,10 +160,9 @@ exit:
 define void @load_store_same_pointer_with_different_sizes(ptr %a, ptr %b, i64 %n) {
 ; CHECK-LABEL: 'load_store_same_pointer_with_different_sizes'
 ; CHECK-NEXT:    loop:
-; CHECK-NEXT:      Report: unsafe dependent memory operations in loop. Use #pragma clang loop distribute(enable) to allow loop distribution to attempt to isolate the offending operations into a separate loop
-; CHECK-NEXT:  Unknown data dependence.
+; CHECK-NEXT:      Memory dependences are safe with run-time checks
 ; CHECK-NEXT:      Dependences:
-; CHECK-NEXT:        Unknown:
+; CHECK-NEXT:        Forward:
 ; CHECK-NEXT:            %l.a = load i32, ptr %gep.a, align 1 ->
 ; CHECK-NEXT:            store i8 0, ptr %gep.a, align 1
 ; CHECK-EMPTY:
@@ -253,10 +252,9 @@ exit:
 define void @load_store_same_pointer_with_different_sizes_read_only_group(ptr %a, ptr %b, i64 %n) {
 ; CHECK-LABEL: 'load_store_same_pointer_with_different_sizes_read_only_group'
 ; CHECK-NEXT:    loop:
-; CHECK-NEXT:      Report: unsafe dependent memory operations in loop. Use #pragma clang loop distribute(enable) to allow loop distribution to attempt to isolate the offending operations into a separate loop
-; CHECK-NEXT:  Unknown data dependence.
+; CHECK-NEXT:      Memory dependences are safe with run-time checks
 ; CHECK-NEXT:      Dependences:
-; CHECK-NEXT:        Unknown:
+; CHECK-NEXT:        Forward:
 ; CHECK-NEXT:            %l.a = load i32, ptr %gep.a, align 1 ->
 ; CHECK-NEXT:            store i8 0, ptr %gep.a, align 1
 ; CHECK-EMPTY:
@@ -304,6 +302,10 @@ define void @load_store_same_pointer_with_different_sizes_unknown_dep(ptr %a, pt
 ; CHECK-NEXT:    loop:
 ; CHECK-NEXT:      Memory dependences are safe with run-time checks
 ; CHECK-NEXT:      Dependences:
+; CHECK-NEXT:        Forward:
+; CHECK-NEXT:            %l.a = load i32, ptr %gep.a, align 1 ->
+; CHECK-NEXT:            store i8 0, ptr %gep.a, align 1
+; CHECK-EMPTY:
 ; CHECK-NEXT:      Run-time memory checks:
 ; CHECK-NEXT:      Check 0:
 ; CHECK-NEXT:        Comparing group GRP0:
@@ -362,6 +364,10 @@ define void @stores_same_pointer_with_different_sizes_unknown_dep(ptr %a, i64 %k
 ; CHECK-NEXT:    loop:
 ; CHECK-NEXT:      Memory dependences are safe with run-time checks
 ; CHECK-NEXT:      Dependences:
+; CHECK-NEXT:        Forward:
+; CHECK-NEXT:            store i32 0, ptr %gep.a, align 1 ->
+; CHECK-NEXT:            store i8 1, ptr %gep.a, align 1
+; CHECK-EMPTY:
 ; CHECK-NEXT:      Run-time memory checks:
 ; CHECK-NEXT:      Check 0:
 ; CHECK-NEXT:        Comparing group GRP0:
