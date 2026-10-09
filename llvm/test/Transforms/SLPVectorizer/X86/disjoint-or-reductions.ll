@@ -416,3 +416,43 @@ define i64 @bitcast_loads_i32(ptr noalias %p, ptr noalias %p1) {
   ret i64 %or0123
 }
 
+define i32 @mixed_sext_zext_loads(ptr %p) {
+; CHECK-LABEL: @mixed_sext_zext_loads(
+; CHECK-NEXT:    [[V0:%.*]] = load i8, ptr [[P:%.*]], align 1
+; CHECK-NEXT:    [[P1:%.*]] = getelementptr inbounds i8, ptr [[P]], i64 1
+; CHECK-NEXT:    [[V1:%.*]] = load i8, ptr [[P1]], align 1
+; CHECK-NEXT:    [[P2:%.*]] = getelementptr inbounds i8, ptr [[P]], i64 2
+; CHECK-NEXT:    [[V2:%.*]] = load i8, ptr [[P2]], align 1
+; CHECK-NEXT:    [[P3:%.*]] = getelementptr inbounds i8, ptr [[P]], i64 3
+; CHECK-NEXT:    [[V3:%.*]] = load i8, ptr [[P3]], align 1
+; CHECK-NEXT:    [[Z0:%.*]] = zext i8 [[V0]] to i32
+; CHECK-NEXT:    [[Z1:%.*]] = sext i8 [[V1]] to i32
+; CHECK-NEXT:    [[Z2:%.*]] = zext i8 [[V2]] to i32
+; CHECK-NEXT:    [[Z3:%.*]] = zext i8 [[V3]] to i32
+; CHECK-NEXT:    [[S1:%.*]] = shl i32 [[Z1]], 8
+; CHECK-NEXT:    [[S2:%.*]] = shl i32 [[Z2]], 16
+; CHECK-NEXT:    [[S3:%.*]] = shl i32 [[Z3]], 24
+; CHECK-NEXT:    [[O1:%.*]] = or disjoint i32 [[Z0]], [[S1]]
+; CHECK-NEXT:    [[O2:%.*]] = or disjoint i32 [[O1]], [[S2]]
+; CHECK-NEXT:    [[TMP6:%.*]] = or disjoint i32 [[O2]], [[S3]]
+; CHECK-NEXT:    ret i32 [[TMP6]]
+;
+  %v0 = load i8, ptr %p, align 1
+  %p1 = getelementptr inbounds i8, ptr %p, i64 1
+  %v1 = load i8, ptr %p1, align 1
+  %p2 = getelementptr inbounds i8, ptr %p, i64 2
+  %v2 = load i8, ptr %p2, align 1
+  %p3 = getelementptr inbounds i8, ptr %p, i64 3
+  %v3 = load i8, ptr %p3, align 1
+  %z0 = zext i8 %v0 to i32
+  %z1 = sext i8 %v1 to i32
+  %z2 = zext i8 %v2 to i32
+  %z3 = zext i8 %v3 to i32
+  %s1 = shl i32 %z1, 8
+  %s2 = shl i32 %z2, 16
+  %s3 = shl i32 %z3, 24
+  %o1 = or disjoint i32 %z0, %s1
+  %o2 = or disjoint i32 %o1, %s2
+  %o3 = or disjoint i32 %o2, %s3
+  ret i32 %o3
+}
