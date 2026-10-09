@@ -27501,13 +27501,13 @@ bool BoUpSLP::collectValuesToDemote(
     // If we are truncating the result of this SHL, and if it's a shift of an
     // inrange amount, we can always perform a SHL in a smaller type.
     auto ShlChecker = [&](unsigned BitWidth, unsigned) {
-      return all_of(E.Scalars, [&](Value *V) {
+      // Check the node operands rather than the scalar instructions: lanes
+      // converted from another opcode (e.g. mul by a power of 2) are emitted
+      // with the converted shift amounts.
+      return all_of(E.getOperand(1), [&](Value *V) {
         if (isa<PoisonValue>(V))
           return true;
-        if (E.isCopyableElement(V))
-          return true;
-        auto *I = cast<Instruction>(V);
-        KnownBits AmtKnownBits = computeKnownBits(I->getOperand(1), *DL);
+        KnownBits AmtKnownBits = computeKnownBits(V, *DL);
         return AmtKnownBits.getMaxValue().ult(BitWidth);
       });
     };
