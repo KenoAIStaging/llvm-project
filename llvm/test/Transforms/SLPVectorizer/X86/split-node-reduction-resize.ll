@@ -52,4 +52,68 @@ define i32 @test(i8 %a0, i8 %b0) {
   ret i32 %s14
 }
 
+define i32 @gather_root(i64 %x) {
+; CHECK-LABEL: define i32 @gather_root(
+; CHECK-SAME: i64 [[X:%.*]]) #[[ATTR0]] {
+; CHECK-NEXT:    [[S7:%.*]] = lshr i64 [[X]], 56
+; CHECK-NEXT:    [[S6:%.*]] = lshr i64 [[X]], 48
+; CHECK-NEXT:    [[S5:%.*]] = lshr i64 [[X]], 40
+; CHECK-NEXT:    [[S4:%.*]] = lshr i64 [[X]], 32
+; CHECK-NEXT:    [[S3:%.*]] = lshr i64 [[X]], 24
+; CHECK-NEXT:    [[S2:%.*]] = lshr i64 [[X]], 16
+; CHECK-NEXT:    [[S1:%.*]] = lshr i64 [[X]], 8
+; CHECK-NEXT:    [[T0:%.*]] = trunc i64 [[X]] to i8
+; CHECK-NEXT:    [[T7:%.*]] = trunc i64 [[S7]] to i8
+; CHECK-NEXT:    [[T6:%.*]] = trunc i64 [[S6]] to i8
+; CHECK-NEXT:    [[T5:%.*]] = trunc i64 [[S5]] to i8
+; CHECK-NEXT:    [[T4:%.*]] = trunc i64 [[S4]] to i8
+; CHECK-NEXT:    [[T3:%.*]] = trunc i64 [[S3]] to i8
+; CHECK-NEXT:    [[T2:%.*]] = trunc i64 [[S2]] to i8
+; CHECK-NEXT:    [[T1:%.*]] = trunc i64 [[S1]] to i8
+; CHECK-NEXT:    [[TMP8:%.*]] = insertelement <8 x i8> poison, i8 [[T1]], i64 0
+; CHECK-NEXT:    [[TMP9:%.*]] = insertelement <8 x i8> [[TMP8]], i8 [[T2]], i64 1
+; CHECK-NEXT:    [[TMP10:%.*]] = insertelement <8 x i8> [[TMP9]], i8 [[T3]], i64 2
+; CHECK-NEXT:    [[TMP4:%.*]] = insertelement <8 x i8> [[TMP10]], i8 [[T4]], i64 3
+; CHECK-NEXT:    [[TMP5:%.*]] = insertelement <8 x i8> [[TMP4]], i8 [[T5]], i64 4
+; CHECK-NEXT:    [[TMP6:%.*]] = insertelement <8 x i8> [[TMP5]], i8 [[T6]], i64 5
+; CHECK-NEXT:    [[TMP7:%.*]] = insertelement <8 x i8> [[TMP6]], i8 [[T7]], i64 6
+; CHECK-NEXT:    [[TMP1:%.*]] = insertelement <8 x i8> [[TMP7]], i8 [[T0]], i64 7
+; CHECK-NEXT:    [[TMP2:%.*]] = zext <8 x i8> [[TMP1]] to <8 x i32>
+; CHECK-NEXT:    [[TMP3:%.*]] = call i32 @llvm.vector.reduce.umax.v8i32(<8 x i32> [[TMP2]])
+; CHECK-NEXT:    ret i32 [[TMP3]]
+;
+  %t0 = trunc i64 %x to i8
+  %s1 = lshr i64 %x, 8
+  %t1 = trunc i64 %s1 to i8
+  %s2 = lshr i64 %x, 16
+  %t2 = trunc i64 %s2 to i8
+  %s3 = lshr i64 %x, 24
+  %t3 = trunc i64 %s3 to i8
+  %s4 = lshr i64 %x, 32
+  %t4 = trunc i64 %s4 to i8
+  %s5 = lshr i64 %x, 40
+  %t5 = trunc i64 %s5 to i8
+  %s6 = lshr i64 %x, 48
+  %t6 = trunc i64 %s6 to i8
+  %s7 = lshr i64 %x, 56
+  %t7 = trunc i64 %s7 to i8
+  %z0 = zext i8 %t0 to i32
+  %z1 = zext i8 %t1 to i32
+  %z2 = zext i8 %t2 to i32
+  %z3 = zext i8 %t3 to i32
+  %z4 = zext i8 %t4 to i32
+  %z5 = zext i8 %t5 to i32
+  %z6 = zext i8 %t6 to i32
+  %z7 = zext i8 %t7 to i32
+  %m0 = call i32 @llvm.umax.i32(i32 %z0, i32 %z1)
+  %m1 = call i32 @llvm.umax.i32(i32 %m0, i32 %z2)
+  %m2 = call i32 @llvm.umax.i32(i32 %m1, i32 %z3)
+  %m3 = call i32 @llvm.umax.i32(i32 %m2, i32 %z4)
+  %m4 = call i32 @llvm.umax.i32(i32 %m3, i32 %z5)
+  %m5 = call i32 @llvm.umax.i32(i32 %m4, i32 %z6)
+  %m6 = call i32 @llvm.umax.i32(i32 %m5, i32 %z7)
+  ret i32 %m6
+}
+
 declare i32 @llvm.smin.i32(i32, i32)
+declare i32 @llvm.umax.i32(i32, i32)
