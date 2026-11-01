@@ -6065,10 +6065,12 @@ static VPValue *narrowInterleaveGroupOp(ArrayRef<VPValue *> Members,
   if (auto *LoadGroup = dyn_cast<VPInterleaveRecipe>(R)) {
     // Narrow interleave group to wide load, as transformed VPlan will only
     // process one original iteration.
-    auto *LI = cast<LoadInst>(LoadGroup->getInterleaveGroup()->getInsertPos());
+    const InterleaveGroup<Instruction> *IG = LoadGroup->getInterleaveGroup();
+    auto *LI = cast<LoadInst>(IG->getInsertPos());
     auto *L = new VPWidenLoadRecipe(*LI, LoadGroup->getAddr(),
                                     LoadGroup->getMask(), /*Consecutive=*/true,
-                                    *LoadGroup, LoadGroup->getDebugLoc());
+                                    *LoadGroup, LoadGroup->getDebugLoc(),
+                                    IG->getAlign());
     L->insertBefore(LoadGroup);
     NarrowedOps.insert(L);
     return L;
@@ -6226,11 +6228,11 @@ VPlanTransforms::narrowInterleaveGroups(VPlan &Plan,
   for (auto *StoreGroup : StoreGroups) {
     VPValue *Res = narrowInterleaveGroupOp(StoreGroup->getStoredValues(),
                                            NarrowedOps, Preheader);
-    auto *SI =
-        cast<StoreInst>(StoreGroup->getInterleaveGroup()->getInsertPos());
+    const InterleaveGroup<Instruction> *IG = StoreGroup->getInterleaveGroup();
+    auto *SI = cast<StoreInst>(IG->getInsertPos());
     auto *S = new VPWidenStoreRecipe(*SI, StoreGroup->getAddr(), Res, nullptr,
                                      /*Consecutive=*/true, *StoreGroup,
-                                     StoreGroup->getDebugLoc());
+                                     StoreGroup->getDebugLoc(), IG->getAlign());
     S->insertBefore(StoreGroup);
     StoreGroup->eraseFromParent();
   }
