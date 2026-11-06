@@ -1237,3 +1237,73 @@ define <16 x float> @PR218379(ptr %p0, ptr %p1) nounwind {
   %shuffle2 = shufflevector <8 x float> zeroinitializer, <8 x float> %fr, <16 x i32> <i32 0, i32 1, i32 2, i32 3, i32 4, i32 5, i32 6, i32 7, i32 8, i32 9, i32 0, i32 1, i32 2, i32 3, i32 4, i32 5>
   ret <16 x float> %shuffle2
 }
+
+; Ensure we don't introduce POISON into DIV denominators
+define <8 x i64> @PR235659(<8 x i64> %a) {
+; X86-LABEL: PR235659:
+; X86:       # %bb.0:
+; X86-NEXT:    subl $16, %esp
+; X86-NEXT:    .cfi_def_cfa_offset 20
+; X86-NEXT:    vextracti128 $1, %ymm0, %xmm0
+; X86-NEXT:    vpextrd $3, %xmm0, {{[0-9]+}}(%esp)
+; X86-NEXT:    vpextrd $2, %xmm0, (%esp)
+; X86-NEXT:    movl $0, {{[0-9]+}}(%esp)
+; X86-NEXT:    movl $5, {{[0-9]+}}(%esp)
+; X86-NEXT:    vzeroupper
+; X86-NEXT:    calll __divdi3
+; X86-NEXT:    vpinsrd $2, %eax, %xmm0, %xmm0
+; X86-NEXT:    vpinsrd $3, %edx, %xmm0, %xmm0
+; X86-NEXT:    vpermq {{.*#+}} zmm0 = zmm0[1,1,1,1,5,5,5,5]
+; X86-NEXT:    addl $16, %esp
+; X86-NEXT:    .cfi_def_cfa_offset 4
+; X86-NEXT:    retl
+;
+; X64-LABEL: PR235659:
+; X64:       # %bb.0:
+; X64-NEXT:    vpxor %xmm1, %xmm1, %xmm1
+; X64-NEXT:    vpmovsxbq {{.*#+}} zmm2 = [0,6,5,11,6,3,2,15]
+; X64-NEXT:    vpermi2q %zmm1, %zmm0, %zmm2
+; X64-NEXT:    vpsrlq $32, %zmm2, %zmm1
+; X64-NEXT:    vpmovsxbq {{.*#+}} zmm3 = [0,1,0,18446744073709551615,0,0,1,0]
+; X64-NEXT:    vpmuludq %zmm3, %zmm1, %zmm1
+; X64-NEXT:    vpmuludq {{\.?LCPI[0-9]+_[0-9]+}}(%rip), %zmm2, %zmm4 # [0,0,0,4294967295,0,0,0,0]
+; X64-NEXT:    vpaddq %zmm1, %zmm4, %zmm1
+; X64-NEXT:    vpsllq $32, %zmm1, %zmm1
+; X64-NEXT:    vpmuludq %zmm3, %zmm2, %zmm2
+; X64-NEXT:    vextracti32x4 $3, %zmm0, %xmm3
+; X64-NEXT:    vmovq %xmm3, %rax
+; X64-NEXT:    movabsq $6148914691236517206, %rcx # imm = 0x5555555555555556
+; X64-NEXT:    imulq %rcx
+; X64-NEXT:    vmovq %rdx, %xmm3
+; X64-NEXT:    vextracti128 $1, %ymm0, %xmm4
+; X64-NEXT:    vpextrq $1, %xmm4, %rax
+; X64-NEXT:    movabsq $7378697629483820647, %rcx # imm = 0x6666666666666667
+; X64-NEXT:    imulq %rcx
+; X64-NEXT:    vmovq %rdx, %xmm5
+; X64-NEXT:    vpunpcklqdq {{.*#+}} xmm3 = xmm3[0],xmm5[0]
+; X64-NEXT:    vmovq %xmm4, %rax
+; X64-NEXT:    movabsq $-9223372036854775807, %rcx # imm = 0x8000000000000001
+; X64-NEXT:    imulq %rcx
+; X64-NEXT:    vmovq %rdx, %xmm4
+; X64-NEXT:    vinserti128 $1, %xmm4, %ymm3, %ymm3
+; X64-NEXT:    vextracti32x4 $2, %zmm0, %xmm0
+; X64-NEXT:    vpextrq $1, %xmm0, %rax
+; X64-NEXT:    movabsq $5270498306774157605, %rcx # imm = 0x4924924924924925
+; X64-NEXT:    imulq %rcx
+; X64-NEXT:    vmovq %rdx, %xmm0
+; X64-NEXT:    vpxor %xmm4, %xmm4, %xmm4
+; X64-NEXT:    vinserti128 $1, %xmm0, %ymm4, %ymm0
+; X64-NEXT:    vinserti64x4 $1, %ymm3, %zmm0, %zmm0
+; X64-NEXT:    vpaddq %zmm2, %zmm0, %zmm0
+; X64-NEXT:    vpaddq %zmm1, %zmm0, %zmm0
+; X64-NEXT:    vpsrlq $63, %zmm0, %zmm1
+; X64-NEXT:    vpsraq $1, %zmm0, %zmm0
+; X64-NEXT:    vpaddq %zmm1, %zmm0, %zmm0
+; X64-NEXT:    vpbroadcastq {{.*#+}} ymm1 = [5,5,5,5]
+; X64-NEXT:    vpermq %zmm0, %zmm1, %zmm0
+; X64-NEXT:    retq
+  %shuffle = shufflevector <8 x i64> %a, <8 x i64> zeroinitializer, <8 x i32> <i32 poison, i32 6, i32 5, i32 9, i32 6, i32 3, i32 2, i32 13>
+  %div = sdiv <8 x i64> %shuffle, <i64 3, i64 1, i64 7, i64 -9223372036854775808, i64 3, i64 5, i64 16, i64 5>
+  %shuffle3 = shufflevector <8 x i64> %div, <8 x i64> zeroinitializer, <8 x i32> <i32 5, i32 5, i32 5, i32 5, i32 poison, i32 poison, i32 poison, i32 poison>
+  ret <8 x i64> %shuffle3
+}
