@@ -31726,7 +31726,7 @@ private:
     };
     for (auto [Vec, Scale, IsSigned, ReducedInTree] : VectorValuesAndScales)
       CreateVecOp(Vec, Scale, IsSigned, ReducedInTree);
-    CreateSingleOp(VecRes, /*Scale=*/1, /*IsSigned=*/false,
+    CreateSingleOp(VecRes, /*Scale=*/1, VecResSignedness,
                    /*ReducedInTree=*/false);
 
     return ReducedSubTree;
