@@ -767,8 +767,7 @@ static void processLaneForReplicateRegion(VPlan &Plan, Type *IdxTy,
         assert(vputils::onlyFirstLaneUsed(OldPhi) &&
                "VPPhis expected to have only first lane used");
         auto *BVUser = dyn_cast_or_null<VPInstruction>(OldPhi->getSingleUser());
-        if (BVUser && match(BVUser, m_CombineOr(m_BuildVector(),
-                                                m_BuildStructVector()))) {
+        if (BVUser && match(BVUser, m_BuildVector())) {
           assert(BVUser->getOperand(0) == OldPhi &&
                  "Unexpected first operand of build vector user");
           BVUser->setOperand(Lane, NewPhi);
@@ -797,12 +796,12 @@ static void dissolveReplicateRegion(VPRegionBlock *Region, ElementCount VF,
   for (VPBlockBase *VPB : vp_depth_first_shallow(FirstLaneEntry))
     VPB->setParent(ParentRegion);
 
-  // Create a BuildVector or BuildStructVector in the successor for each
-  // predicated phi used beyond lane 0. Check before converting the phis to
-  // single scalars, as users may report that they only use the first lane of a
-  // single-scalar operand. Set lane 0 here and fill the remaining poison
-  // operands when cloning. BuildVectors are recorded to be replaced later by
-  // chains of insert-element and widen phi's.
+  // Create a BuildVector in the successor for each predicated phi used beyond
+  // lane 0. Check before converting the phis to single scalars, as users may
+  // report that they only use the first lane of a single-scalar operand. Set
+  // lane 0 here and fill the remaining poison operands when cloning.
+  // BuildVectors are recorded to be replaced later by chains of insert-element
+  // and widen phis.
   unsigned NumLanes = VF.getFixedValue();
   SmallVector<VPInstruction *> BuildVectors;
   for (auto &R : FirstLaneExiting->phis()) {
@@ -811,14 +810,10 @@ static void dissolveReplicateRegion(VPRegionBlock *Region, ElementCount VF,
       continue;
 
     Type *ScalarTy = Phi->getScalarType();
-    bool IsStruct = isa<StructType>(ScalarTy);
     VPValue *Poison = Plan.getPoison(ScalarTy);
     SmallVector<VPValue *> BVOps(NumLanes, Poison);
-    auto *BV = new VPInstruction(IsStruct ? VPInstruction::BuildStructVector
-                                          : VPInstruction::BuildVector,
-                                 BVOps);
-    if (!IsStruct)
-      BuildVectors.push_back(BV);
+    auto *BV = new VPInstruction(VPInstruction::BuildVector, BVOps);
+    BuildVectors.push_back(BV);
     Phi->replaceAllUsesWith(BV);
     BV->setOperand(0, Phi);
     BV->insertBefore(*Successor, Successor->getFirstNonPhi());
@@ -973,12 +968,11 @@ void VPlanTransforms::replicateByVF(VPlan &Plan, ElementCount VF) {
       // operand, to have all LaneDefs as its operands.
       for (VPUser *U : to_vector(DefR->users())) {
         auto *VPI = dyn_cast<VPInstruction>(U);
-        if (!VPI || (VPI->getOpcode() != VPInstruction::BuildVector &&
-                     VPI->getOpcode() != VPInstruction::BuildStructVector))
+        if (!VPI || VPI->getOpcode() != VPInstruction::BuildVector)
           continue;
         assert(VPI->getNumOperands() == 1 &&
-               "Build(Struct)Vector must have a single operand before "
-               "replicating by VF");
+               "BuildVector must have a single operand before replicating by "
+               "VF");
         VPI->setOperand(0, LaneDefs[0]);
         for (VPValue *LaneDef : drop_begin(LaneDefs))
           VPI->addOperand(LaneDef);
