@@ -5856,7 +5856,9 @@ void VPlanTransforms::expandSCEVsToVPInstructions(VPlan &Plan,
                     ->getIRBasicBlock()
                     ->getTerminator()
                     ->getDebugLoc();
-  VPSCEVExpander Expander(Builder, SE, DL);
+  // SCEVs may come from loop code that does not always execute, so expanding
+  // them in the entry block must not introduce a division by zero.
+  VPSCEVExpander Expander(Builder, SE, DL, /*SafeUDivMode=*/true);
 
   // Expand VPExpandSCEVRecipes to VPInstructions using VPSCEVExpander. During
   // the transition, unsupported VPExpandSCEVRecipes are skipped and left for

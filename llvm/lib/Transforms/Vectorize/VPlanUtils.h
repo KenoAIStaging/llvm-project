@@ -181,14 +181,19 @@ class VPSCEVExpander {
   ScalarEvolution &SE;
   DebugLoc DL;
 
+  /// When true, SCEVUDivExprs are expanded so that they cannot divide by zero,
+  /// matching SCEVExpander's SafeDivisorMode.
+  bool SafeUDivMode;
+
   /// Try to find a loop-invariant IR value in the plan's entry block whose
   /// SCEV matches \p S. Returns the corresponding live-in VPValue, or nullptr
   /// if none is found.
   VPValue *tryToReuseIRValue(const SCEV *S);
 
 public:
-  VPSCEVExpander(VPBuilder &Builder, ScalarEvolution &SE, DebugLoc DL)
-      : Builder(Builder), SE(SE), DL(DL) {}
+  VPSCEVExpander(VPBuilder &Builder, ScalarEvolution &SE, DebugLoc DL,
+                 bool SafeUDivMode = false)
+      : Builder(Builder), SE(SE), DL(DL), SafeUDivMode(SafeUDivMode) {}
 
   /// Try to expand \p S into recipes and live-ins using the builder. Returns
   /// nullptr if \p S cannot be expanded yet.
