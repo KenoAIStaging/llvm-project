@@ -775,7 +775,9 @@ define void @outer_nonaffine_addrec_bound_with_versioned_stride_udiv(ptr %dst, p
 ; CHECK-NEXT:    [[J:%.*]] = phi i64 [ 0, %[[ENTRY]] ], [ [[J_NEXT:%.*]], [[OUTER_LATCH1]] ]
 ; CHECK-NEXT:    [[ACC:%.*]] = phi i64 [ 0, %[[ENTRY]] ], [ [[ACC_NEXT:%.*]], [[OUTER_LATCH1]] ]
 ; CHECK-NEXT:    [[STEP:%.*]] = phi i64 [ 0, %[[ENTRY]] ], [ [[STEP_NEXT:%.*]], [[OUTER_LATCH1]] ]
-; CHECK-NEXT:    [[TMP4:%.*]] = udiv i64 [[M]], [[TMP1]]
+; CHECK-NEXT:    [[TMP2:%.*]] = freeze i64 [[TMP1]]
+; CHECK-NEXT:    [[TMP3:%.*]] = call i64 @llvm.umax.i64(i64 [[TMP2]], i64 1)
+; CHECK-NEXT:    [[TMP4:%.*]] = udiv i64 [[M]], [[TMP3]]
 ; CHECK-NEXT:    [[TMP5:%.*]] = mul i64 [[TMP4]], -4
 ; CHECK-NEXT:    [[TMP6:%.*]] = mul i64 [[TMP5]], [[J]]
 ; CHECK-NEXT:    [[SRC_OFF:%.*]] = getelementptr i32, ptr [[SRC]], i64 [[ACC]]
