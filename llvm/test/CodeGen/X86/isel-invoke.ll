@@ -35,7 +35,7 @@ define void @foo() personality ptr @__gxx_personality_v0 {
 ; GISEL-X86-NEXT:    subl $8, %esp
 ; GISEL-X86-NEXT:    .cfi_def_cfa_offset 16
 ; GISEL-X86-NEXT:    .cfi_offset %esi, -8
-; GISEL-X86-NEXT:    movl $0, %esi
+; GISEL-X86-NEXT:    xorl %esi, %esi
 ; GISEL-X86-NEXT:  .Ltmp0: # EH_LABEL
 ; GISEL-X86-NEXT:    calll bar
 ; GISEL-X86-NEXT:  .Ltmp1: # EH_LABEL
@@ -82,7 +82,7 @@ define void @foo() personality ptr @__gxx_personality_v0 {
 ; GISEL-X64-NEXT:  .LBB0_2: # %lpad
 ; GISEL-X64-NEXT:    .cfi_def_cfa_offset 16
 ; GISEL-X64-NEXT:  .Ltmp2: # EH_LABEL
-; GISEL-X64-NEXT:    movl $0, %edi
+; GISEL-X64-NEXT:    xorl %edi, %edi
 ; GISEL-X64-NEXT:    callq _Unwind_Resume
 entry:
   invoke void @bar() to label %invoke.cont unwind label %lpad
