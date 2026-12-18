@@ -1593,6 +1593,7 @@ Instruction *InstCombinerImpl::visitPHINode(PHINode &PN) {
       continue;
     // Just use that PHI instead then.
     ++NumPHICSEs;
+    patchReplacementInstruction(&PN, &IdenticalPN);
     return replaceInstUsesWith(PN, &IdenticalPN);
   }
 
