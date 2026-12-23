@@ -2206,6 +2206,7 @@ public:
     UserIgnoreList = nullptr;
     PostponedGathers.clear();
     ValueToGatherNodes.clear();
+    InversedConditions.clear();
     TreeEntryToStridedPtrInfoMap.clear();
     CurrentLoopNest.clear();
     MergedLoopBTCs.clear();
@@ -4102,6 +4103,11 @@ private:
   bool matchesShlZExt(const TreeEntry &TE, OrdersType &Order, bool &IsBSwap,
                       bool &ForLoads) const;
 
+  /// Checks if \p V has a single user vectorized in a single node, is not
+  /// gathered elsewhere, and is not referenced by a runtime stride SCEV, so its
+  /// lane can be inversed in place.
+  bool canInverseCondition(Value *V) const;
+
   /// Checks if the \p SelectTE matches zext+selects, which can be inversed for
   /// better codegen in case like zext (icmp ne), select (icmp eq), ....
   bool matchesInversedZExtSelect(
@@ -4880,6 +4886,9 @@ private:
   using ValueToGatherNodesMap =
       DenseMap<Value *, SmallSetVector<const TreeEntry *, 4>>;
   ValueToGatherNodesMap ValueToGatherNodes;
+
+  /// Condition lanes inversed in place for their single select user.
+  SmallPtrSet<Value *, 4> InversedConditions;
 
   SmallDenseMap<TreeEntry *, StridedPtrInfo> TreeEntryToStridedPtrInfoMap;
 
@@ -7574,6 +7583,16 @@ bool BoUpSLP::analyzeConstantStrideCandidate(
   return true;
 }
 
+/// Returns true if \p V has a non-constant SCEV contained in \p Expr.
+static bool isValueUsedInSCEV(ScalarEvolution &SE, const SCEV *Expr, Value *V) {
+  if (!SE.isSCEVable(V->getType()))
+    return false;
+  const SCEV *ScalarSCEV = SE.getSCEV(V);
+  return !isa<SCEVConstant>(ScalarSCEV) &&
+         SCEVExprContains(
+             Expr, [ScalarSCEV](const SCEV *S) { return S == ScalarSCEV; });
+}
+
 bool BoUpSLP::analyzeRtStrideCandidate(ArrayRef<Value *> PointerOps,
                                        Type *BaseTy, Align CommonAlignment,
                                        SmallVectorImpl<unsigned> &SortedIndices,
@@ -7775,6 +7794,10 @@ bool BoUpSLP::analyzeRtStrideCandidate(ArrayRef<Value *> PointerOps,
 
     UpdateSortedIndices(SortedIndicesForOffset, IndicesInAllPointerOps, J);
   }
+
+  if (any_of(InversedConditions,
+             [&](Value *C) { return isValueUsedInSCEV(*SE, Stride0, C); }))
+    return false;
 
   SortedIndices.clear();
   SortedIndices = std::move(SortedIndicesDraft);
@@ -9677,6 +9700,8 @@ void BoUpSLP::buildExternalUses(
         continue;
 
       if (!IsStructScalar && Scalar->hasNUsesOrMore(NumVectScalars)) {
+        assert(!InversedConditions.contains(Scalar) &&
+               "Cannot extract inversed condition lane.");
         unsigned FoundLane = Entry->findLaneForValue(Scalar);
         LLVM_DEBUG(dbgs() << "SLP: Need to extract from lane " << FoundLane
                           << " from " << *Scalar << "for many users.\n");
@@ -9689,6 +9714,8 @@ void BoUpSLP::buildExternalUses(
       // Check if the scalar is externally used as an extra arg.
       const auto ExtI = ExternallyUsedValues.find(Scalar);
       if (ExtI != ExternallyUsedValues.end()) {
+        assert(!InversedConditions.contains(Scalar) &&
+               "Cannot extract inversed condition lane.");
         unsigned FoundLane = Entry->findLaneForValue(Scalar);
         LLVM_DEBUG(dbgs() << "SLP: Need to extract: Extra arg from lane "
                           << FoundLane << " from " << *Scalar << ".\n");
@@ -9749,6 +9776,8 @@ void BoUpSLP::buildExternalUses(
         if (U && !IsStructScalar && Scalar->hasNUsesOrMore(UsesLimit))
           U = nullptr;
         unsigned FoundLane = Entry->findLaneForValue(Scalar);
+        assert(!InversedConditions.contains(Scalar) &&
+               "Cannot extract inversed condition lane.");
         LLVM_DEBUG(dbgs() << "SLP: Need to extract:" << *UserInst
                           << " from lane " << FoundLane << " from " << *Scalar
                           << ".\n");
@@ -12920,6 +12949,23 @@ BoUpSLP::getScalarsVectorizationLegality(ArrayRef<Value *> VL, unsigned Depth,
     }
   }
 
+  // An inversed condition lane no longer produces the original scalar value, so
+  // do not re-vectorize its user in another node.
+  if (!InversedConditions.empty()) {
+    assert(none_of(VL,
+                   [&](Value *V) { return InversedConditions.contains(V); }) &&
+           "Cannot reuse inversed condition lane.");
+    if (any_of(VL, [&](Value *V) {
+          return isa<SelectInst, ZExtInst>(V) &&
+                 InversedConditions.contains(
+                     cast<Instruction>(V)->getOperand(0)) &&
+                 !S.isCopyableElement(V);
+        })) {
+      LLVM_DEBUG(dbgs() << "SLP: Gathering due to inversed condition.\n");
+      return ScalarsVectorizationLegality(S, /*IsLegal=*/false);
+    }
+  }
+
   bool AreAllSameBlock = !AreScatterAllGEPSameBlock;
   bool AreAllSameInsts = AreAllSameBlock || AreScatterAllGEPSameBlock;
   if (!AreAllSameInsts || isSplat(VL) ||
@@ -15077,6 +15123,15 @@ bool BoUpSLP::matchesShlZExt(const TreeEntry &TE, OrdersType &Order,
   return BitcastCost < VecCost;
 }
 
+bool BoUpSLP::canInverseCondition(Value *V) const {
+  return V->hasOneUse() && getTreeEntries(V->user_back()).size() == 1 &&
+         getTreeEntries(V).size() == 1 && ValueToGatherNodes.lookup(V).empty() &&
+         none_of(TreeEntryToStridedPtrInfoMap, [&](const auto &P) {
+           return P.second.StrideSCEV && !P.second.StrideVal &&
+                  isValueUsedInSCEV(*SE, P.second.StrideSCEV, V);
+         });
+}
+
 bool BoUpSLP::matchesInversedZExtSelect(
     const TreeEntry &SelectTE,
     SmallVectorImpl<unsigned> &InversedCmpsIndices) const {
@@ -15123,7 +15178,7 @@ bool BoUpSLP::matchesInversedZExtSelect(
       continue;
     if (!CmpPredicate::getMatching(InversedPred, Pred))
       return false;
-    if (!V->hasOneUse())
+    if (!canInverseCondition(V))
       return false;
     InversedCmpsIndices.push_back(Idx);
   }
@@ -15654,6 +15709,7 @@ void BoUpSLP::transformNodes() {
         ValueList &Op1 = E.getOperand(1);
         ValueList &Op2 = E.getOperand(2);
         for (const unsigned Idx : InversedCmpsIndices) {
+          InversedConditions.insert(CmpTE->Scalars[Idx]);
           Value *V1 = Op1TE->Scalars[Idx];
           Value *V2 = Op2TE->Scalars[Idx];
           std::swap(Op1TE->Scalars[Idx], Op2TE->Scalars[Idx]);
