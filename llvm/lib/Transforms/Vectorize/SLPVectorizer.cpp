@@ -21179,6 +21179,13 @@ BoUpSLP::isGatherShuffledSingleRegisterEntry(
     It->second = Res;
     return Res;
   };
+  // The bit width of the lanes of this gather in the vector code.
+  unsigned TargetBW = 0;
+  if (Type *ScalarTy = VL.front()->getType(); ScalarTy->isIntOrIntVectorTy()) {
+    TargetBW = MinBWs.lookup(TE).first;
+    if (TargetBW == 0)
+      TargetBW = ScalarTy->getScalarSizeInBits();
+  }
   for (Value *V : VL) {
     if (isConstant(V) || !VisitedValue.insert(V).second)
       continue;
@@ -21202,6 +21209,10 @@ BoUpSLP::isGatherShuffledSingleRegisterEntry(
     }
     for (const TreeEntry *TEPtr : GatherNodes) {
       if (TEPtr == TE || TEPtr->Idx == 0 || DeletedNodes.contains(TEPtr))
+        continue;
+      // Do not extend a narrower demoted gather back to a wider type.
+      if (uint64_t SrcBW = MinBWs.lookup(TEPtr).first;
+          SrcBW && SrcBW < TargetBW)
         continue;
       assert(any_of(TEPtr->Scalars,
                     [&](Value *V) { return GatheredScalars.contains(V); }) &&
@@ -28115,14 +28126,18 @@ void BoUpSLP::computeMinimumValueSizes() {
     unsigned MaxBitWidth = ComputeMaxBitWidth(
         *VectorizableTree[NodeIdx], IsTopRoot, IsProfitableToDemoteRoot, Limit,
         IsTruncRoot, IsSignedCmp);
+    auto IsDemotedEntry = [&](const TreeEntry *TE, bool AllowTrunc = false) {
+      // The user in a wider type extends the scalar back.
+      if (uint64_t BW = MinBWs.lookup(TE).first)
+        return BW <= MaxBitWidth;
+      if (AllowTrunc && TE->State == TreeEntry::Vectorize &&
+          TE->getOpcode() == Instruction::Trunc && !TE->isAltShuffle() &&
+          TE->getMainOp()->getType()->getScalarSizeInBits() <= MaxBitWidth)
+        return true;
+      return is_contained(ToDemote, TE->Idx);
+    };
     auto IsDemotedUser = [&](const Instruction *UI) {
-      return isVectorized(UI) &&
-             all_of(getTreeEntries(UI), [&](const TreeEntry *TE) {
-               // The user in a wider type extends the scalar back.
-               if (uint64_t BW = MinBWs.lookup(TE).first)
-                 return BW <= MaxBitWidth;
-               return is_contained(ToDemote, TE->Idx);
-             });
+      return isVectorized(UI) && all_of(getTreeEntries(UI), IsDemotedEntry);
     };
     // The extension, demoted below its source width, becomes a truncation of
     // the source, which the vectorized users in the original type extend back.
@@ -28194,8 +28209,14 @@ void BoUpSLP::computeMinimumValueSizes() {
     };
     if (MaxBitWidth != 0 && any_of(ToDemote, [&](unsigned Idx) {
           const TreeEntry &TE = *VectorizableTree[Idx];
-          return !TE.isGather() && !MinBWs.contains(&TE) &&
-                 any_of(TE.Scalars,
+          // A gather does not replace scalar uses, and wider gathers cannot
+          // reuse narrower demoted gathers, so only its tree user can extend
+          // it.
+          if (MinBWs.contains(&TE) ||
+              (TE.isGather() && TE.UserTreeIndex &&
+               IsDemotedEntry(TE.UserTreeIndex.UserTE, /*AllowTrunc=*/true)))
+            return false;
+          return any_of(TE.Scalars,
                         std::bind(HasUnsafeScalarUsers, _1, IsSignedEntry(TE)));
         }))
       MaxBitWidth = 0;
