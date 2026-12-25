@@ -2297,15 +2297,16 @@ bool AccessAnalysis::createCheckForAccess(RuntimePointerChecking &RtCheck,
 
 /// Returns true if the address of a pointer in \p AS identifies the accessed
 /// memory location, i.e. the pointer has no non-address bits and its
-/// representation is stable and has no external state.
+/// representation is stable. External state does not matter, as the checks only
+/// look at the address.
 static bool addressIdentifiesLocation(unsigned AS, const DataLayout &DL) {
   return DL.getPointerSizeInBits(AS) == DL.getAddressSizeInBits(AS) &&
-         !DL.hasUnstableRepresentation(AS) && !DL.hasExternalState(AS);
+         !DL.mustNotIntroducePtrToInt(AS);
 }
 
 /// Returns true if pointers in \p AS0 and \p AS1 can be compared in runtime
-/// checks, i.e. casts between them are no-ops and both are integral with the
-/// same pointer size.
+/// checks, i.e. casts between them are no-ops, both have the same pointer size,
+/// and comparing addresses is enough to compare locations.
 static bool areAddrSpacesComparable(unsigned AS0, unsigned AS1,
                                     const DataLayout &DL,
                                     const TargetTransformInfo *TTI) {

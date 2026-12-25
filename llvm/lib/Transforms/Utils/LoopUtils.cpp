@@ -2295,13 +2295,15 @@ Value *llvm::addRuntimeChecks(
     // Check if two pointers (A and B) conflict where conflict is computed as:
     // start(A) <= end(B) && start(B) <= end(A)
 
-    // Compare B's bounds in A's address space; LAA ensures casts are no-ops.
-    Type *PtrTy = A.Start->getType();
-    assert(DL.getPointerTypeSizeInBits(PtrTy) ==
-               DL.getPointerTypeSizeInBits(B.Start->getType()) &&
-           "Expected bounds with the same pointer size");
-    Value *BStart = ChkBuilder.CreateAddrSpaceCast(B.Start, PtrTy);
-    Value *BEnd = ChkBuilder.CreateAddrSpaceCast(B.End, PtrTy);
+    // Compare the addresses if A and B are in different address spaces; LAA
+    // ensures that equal locations have equal addresses of the same size.
+    Value *AStart = A.Start, *AEnd = A.End, *BStart = B.Start, *BEnd = B.End;
+    if (AStart->getType() != BStart->getType()) {
+      for (Value **Bound : {&AStart, &AEnd, &BStart, &BEnd})
+        *Bound = ChkBuilder.CreatePtrToAddr(*Bound);
+      assert(AStart->getType() == BStart->getType() &&
+             "Expected bounds with the same address size");
+    }
 
     // [A|B].Start points to the first accessed byte under base [A|B].
     // [A|B].End points to the last accessed byte, plus one.
@@ -2311,8 +2313,8 @@ Value *llvm::addRuntimeChecks(
     // bound0 = (B.Start < A.End)
     // bound1 = (A.Start < B.End)
     //  IsConflict = bound0 & bound1
-    Value *Cmp0 = ChkBuilder.CreateICmpULT(A.Start, BEnd, "bound0");
-    Value *Cmp1 = ChkBuilder.CreateICmpULT(BStart, A.End, "bound1");
+    Value *Cmp0 = ChkBuilder.CreateICmpULT(AStart, BEnd, "bound0");
+    Value *Cmp1 = ChkBuilder.CreateICmpULT(BStart, AEnd, "bound1");
     Value *IsConflict = ChkBuilder.CreateAnd(Cmp0, Cmp1, "found.conflict");
     if (A.StrideToCheck && CheckedStrides.insert(A.StrideToCheck).second) {
       Value *IsNegativeStride = ChkBuilder.CreateICmpSLT(
