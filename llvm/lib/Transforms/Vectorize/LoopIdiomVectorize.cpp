@@ -418,6 +418,11 @@ bool LoopIdiomVectorize::recognizeByteCompare() {
       !LoadBI->getType()->isIntegerTy(8) || PtrA == PtrB)
     return false;
 
+  // The page checks introduce a ptrtoint of both pointers.
+  if (DL->mustNotIntroducePtrToInt(PtrA->getType()) ||
+      DL->mustNotIntroducePtrToInt(PtrB->getType()))
+    return false;
+
   // Check that the index to the GEPs is the index we found earlier
   if (GEPA->getNumIndices() > 1 || GEPB->getNumIndices() > 1)
     return false;
@@ -1185,6 +1190,11 @@ bool LoopIdiomVectorize::recognizeFindFirstByte() {
       !CurLoop->isLoopInvariant(SearchEnd) ||
       !CurLoop->isLoopInvariant(NeedleStart) ||
       !CurLoop->isLoopInvariant(NeedleEnd))
+    return false;
+
+  // The page checks introduce a ptrtoint of both pointers.
+  if (DL->mustNotIntroducePtrToInt(SearchStart->getType()) ||
+      DL->mustNotIntroducePtrToInt(NeedleStart->getType()))
     return false;
 
   LLVM_DEBUG(dbgs() << "Found idiom in loop: \n" << *CurLoop << "\n\n");
