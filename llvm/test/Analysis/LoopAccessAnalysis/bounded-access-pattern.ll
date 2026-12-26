@@ -1039,10 +1039,9 @@ exit:
 define void @bounded_mul_huge_scale_as1(ptr addrspace(1) %a) {
 ; CHECK-LABEL: 'bounded_mul_huge_scale_as1'
 ; CHECK-NEXT:    loop:
-; CHECK-NEXT:      Report: unsafe dependent memory operations in loop. Use #pragma clang loop distribute(enable) to allow loop distribution to attempt to isolate the offending operations into a separate loop
-; CHECK-NEXT:  Unsafe indirect dependence.
+; CHECK-NEXT:      Memory dependences are safe
 ; CHECK-NEXT:      Dependences:
-; CHECK-NEXT:        IndirectUnsafe:
+; CHECK-NEXT:        Forward:
 ; CHECK-NEXT:            %ld = load i64, ptr addrspace(1) %gep, align 8 ->
 ; CHECK-NEXT:            store i64 %add, ptr addrspace(1) %gep, align 8
 ; CHECK-EMPTY:
