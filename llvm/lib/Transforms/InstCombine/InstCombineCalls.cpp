@@ -3150,6 +3150,9 @@ Instruction *InstCombinerImpl::visitCallInst(CallInst &CI) {
       Value *NewCall = Builder.CreateBinaryIntrinsic(NewIID, X, Y, II);
       Instruction *FNeg = UnaryOperator::CreateFNeg(NewCall);
       FNeg->copyIRFlags(II);
+      // nsz on the call only relaxes the order of -0.0 and +0.0, but on fneg it
+      // would allow changing the sign of any zero.
+      FNeg->setHasNoSignedZeros(false);
       return FNeg;
     }
 
