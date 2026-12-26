@@ -250,3 +250,187 @@ latch:
 exit:
   ret void
 }
+
+; The i64 store of iteration i + 1 overwrites the i32 store of iteration i.
+define void @stores_different_sizes_overlapping_negative_step(ptr %p, i64 %x, i32 %y, i64 %n) {
+; CHECK-LABEL: 'stores_different_sizes_overlapping_negative_step'
+; CHECK-NEXT:    loop:
+; CHECK-NEXT:      Report: unsafe dependent memory operations in loop. Use #pragma clang loop distribute(enable) to allow loop distribution to attempt to isolate the offending operations into a separate loop
+; CHECK-NEXT:  Unsafe indirect dependence.
+; CHECK-NEXT:      Dependences:
+; CHECK-NEXT:        IndirectUnsafe:
+; CHECK-NEXT:            store i64 %x, ptr %gep.p, align 4 ->
+; CHECK-NEXT:            store i32 %y, ptr %gep.p, align 4
+; CHECK-EMPTY:
+; CHECK-NEXT:      Run-time memory checks:
+; CHECK-NEXT:      Grouped accesses:
+; CHECK-EMPTY:
+; CHECK-NEXT:      Non vectorizable stores to invariant address were not found in loop.
+; CHECK-NEXT:      SCEV assumptions:
+; CHECK-EMPTY:
+; CHECK-NEXT:      Expressions re-written:
+;
+entry:
+  br label %loop
+
+loop:
+  %iv = phi i64 [ 0, %entry ], [ %iv.next, %loop ]
+  %offset = mul nsw i64 %iv, -4
+  %gep.p = getelementptr inbounds i8, ptr %p, i64 %offset
+  store i64 %x, ptr %gep.p, align 4
+  store i32 %y, ptr %gep.p, align 4
+  %iv.next = add nuw nsw i64 %iv, 1
+  %ec = icmp eq i64 %iv.next, %n
+  br i1 %ec, label %exit, label %loop
+
+exit:
+  ret void
+}
+
+; The load of iteration i + 1 reads the upper half of the i64 stored in
+; iteration i.
+define void @load_and_stores_different_sizes_overlapping(ptr %p, ptr noalias %q, i64 %x, i32 %y, i64 %n) {
+; CHECK-LABEL: 'load_and_stores_different_sizes_overlapping'
+; CHECK-NEXT:    loop:
+; CHECK-NEXT:      Report: unsafe dependent memory operations in loop. Use #pragma clang loop distribute(enable) to allow loop distribution to attempt to isolate the offending operations into a separate loop
+; CHECK-NEXT:  Unsafe indirect dependence.
+; CHECK-NEXT:      Dependences:
+; CHECK-NEXT:        IndirectUnsafe:
+; CHECK-NEXT:            %l = load i32, ptr %gep.p, align 4 ->
+; CHECK-NEXT:            store i64 %x, ptr %gep.p, align 4
+; CHECK-EMPTY:
+; CHECK-NEXT:        Forward:
+; CHECK-NEXT:            %l = load i32, ptr %gep.p, align 4 ->
+; CHECK-NEXT:            store i32 %y, ptr %gep.p, align 4
+; CHECK-EMPTY:
+; CHECK-NEXT:        IndirectUnsafe:
+; CHECK-NEXT:            store i64 %x, ptr %gep.p, align 4 ->
+; CHECK-NEXT:            store i32 %y, ptr %gep.p, align 4
+; CHECK-EMPTY:
+; CHECK-NEXT:      Run-time memory checks:
+; CHECK-NEXT:      Grouped accesses:
+; CHECK-EMPTY:
+; CHECK-NEXT:      Non vectorizable stores to invariant address were not found in loop.
+; CHECK-NEXT:      SCEV assumptions:
+; CHECK-EMPTY:
+; CHECK-NEXT:      Expressions re-written:
+;
+entry:
+  br label %loop
+
+loop:
+  %iv = phi i64 [ 0, %entry ], [ %iv.next, %loop ]
+  %gep.p = getelementptr inbounds i32, ptr %p, i64 %iv
+  %gep.q = getelementptr inbounds i32, ptr %q, i64 %iv
+  %l = load i32, ptr %gep.p, align 4
+  store i32 %l, ptr %gep.q, align 4
+  store i64 %x, ptr %gep.p, align 4
+  store i32 %y, ptr %gep.p, align 4
+  %iv.next = add nuw nsw i64 %iv, 1
+  %ec = icmp eq i64 %iv.next, %n
+  br i1 %ec, label %exit, label %loop
+
+exit:
+  ret void
+}
+
+; Accesses of different iterations may overlap, as the addresses are unknown.
+define void @stores_different_sizes_indirect(ptr noalias %p, ptr noalias %idx, i64 %x, i32 %y, i64 %n) {
+; CHECK-LABEL: 'stores_different_sizes_indirect'
+; CHECK-NEXT:    loop:
+; CHECK-NEXT:      Report: unsafe dependent memory operations in loop. Use #pragma clang loop distribute(enable) to allow loop distribution to attempt to isolate the offending operations into a separate loop
+; CHECK-NEXT:  Unsafe indirect dependence.
+; CHECK-NEXT:      Dependences:
+; CHECK-NEXT:        IndirectUnsafe:
+; CHECK-NEXT:            store i64 %x, ptr %gep.p, align 4 ->
+; CHECK-NEXT:            store i32 %y, ptr %gep.p, align 4
+; CHECK-EMPTY:
+; CHECK-NEXT:      Run-time memory checks:
+; CHECK-NEXT:      Grouped accesses:
+; CHECK-EMPTY:
+; CHECK-NEXT:      Non vectorizable stores to invariant address were not found in loop.
+; CHECK-NEXT:      SCEV assumptions:
+; CHECK-EMPTY:
+; CHECK-NEXT:      Expressions re-written:
+;
+entry:
+  br label %loop
+
+loop:
+  %iv = phi i64 [ 0, %entry ], [ %iv.next, %loop ]
+  %gep.idx = getelementptr inbounds i64, ptr %idx, i64 %iv
+  %l.idx = load i64, ptr %gep.idx, align 8
+  %gep.p = getelementptr inbounds i32, ptr %p, i64 %l.idx
+  store i64 %x, ptr %gep.p, align 4
+  store i32 %y, ptr %gep.p, align 4
+  %iv.next = add nuw nsw i64 %iv, 1
+  %ec = icmp eq i64 %iv.next, %n
+  br i1 %ec, label %exit, label %loop
+
+exit:
+  ret void
+}
+
+; Stores of different iterations do not overlap. The step does not need to be a
+; multiple of the store sizes.
+define void @stores_different_sizes_not_overlapping(ptr %p, i64 %x, i32 %y, i64 %n) {
+; CHECK-LABEL: 'stores_different_sizes_not_overlapping'
+; CHECK-NEXT:    loop:
+; CHECK-NEXT:      Memory dependences are safe
+; CHECK-NEXT:      Dependences:
+; CHECK-NEXT:      Run-time memory checks:
+; CHECK-NEXT:      Grouped accesses:
+; CHECK-EMPTY:
+; CHECK-NEXT:      Non vectorizable stores to invariant address were not found in loop.
+; CHECK-NEXT:      SCEV assumptions:
+; CHECK-EMPTY:
+; CHECK-NEXT:      Expressions re-written:
+;
+entry:
+  br label %loop
+
+loop:
+  %iv = phi i64 [ 0, %entry ], [ %iv.next, %loop ]
+  %offset = mul nsw i64 %iv, -12
+  %gep.p = getelementptr inbounds i8, ptr %p, i64 %offset
+  store i64 %x, ptr %gep.p, align 4
+  store i32 %y, ptr %gep.p, align 4
+  %iv.next = add nuw nsw i64 %iv, 1
+  %ec = icmp eq i64 %iv.next, %n
+  br i1 %ec, label %exit, label %loop
+
+exit:
+  ret void
+}
+
+; The second store of an iteration overwrites the first one completely, so
+; reordering the first one is safe.
+define void @stores_same_size_overlapping(ptr %p, i64 %x, i64 %y, i64 %n) {
+; CHECK-LABEL: 'stores_same_size_overlapping'
+; CHECK-NEXT:    loop:
+; CHECK-NEXT:      Memory dependences are safe
+; CHECK-NEXT:      Dependences:
+; CHECK-NEXT:      Run-time memory checks:
+; CHECK-NEXT:      Grouped accesses:
+; CHECK-EMPTY:
+; CHECK-NEXT:      Non vectorizable stores to invariant address were not found in loop.
+; CHECK-NEXT:      SCEV assumptions:
+; CHECK-EMPTY:
+; CHECK-NEXT:      Expressions re-written:
+;
+entry:
+  br label %loop
+
+loop:
+  %iv = phi i64 [ 0, %entry ], [ %iv.next, %loop ]
+  %offset = mul nsw i64 %iv, -4
+  %gep.p = getelementptr inbounds i8, ptr %p, i64 %offset
+  store i64 %x, ptr %gep.p, align 4
+  store i64 %y, ptr %gep.p, align 4
+  %iv.next = add nuw nsw i64 %iv, 1
+  %ec = icmp eq i64 %iv.next, %n
+  br i1 %ec, label %exit, label %loop
+
+exit:
+  ret void
+}

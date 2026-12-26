@@ -2666,17 +2666,39 @@ void AccessAnalysis::buildDependenceSets(const MemoryDepChecker &DepChecker) {
              << ")\n";
   });
 
-  // Multiple stores to the same loop-varying pointer need a dependence check if
-  // any of them is predicated, as vectorization may reorder them across
-  // iterations. Stores to invariant addresses are handled separately.
+  // Multiple stores to the same loop-varying pointer need a dependence check in
+  // two cases, as vectorization may reorder them across iterations. Stores to
+  // invariant addresses are handled separately.
+  //  1. Any of them is predicated.
+  //  2. They have different sizes, and may overlap accesses to the pointer in
+  //     other iterations. Stores of the same size are safe, as the last one
+  //     completely overwrites the others in each iteration.
   ScalarEvolution &SE = *PSE.getSE();
-  auto HasPredicatedStores = [&](Value *Ptr) {
+  const DataLayout &DL = TheLoop->getHeader()->getDataLayout();
+  auto NeedStoreDepCheck = [&](Value *Ptr) {
     auto Stores = DepChecker.getInstructionsForAccess(Ptr, /*IsWrite=*/true);
-    if (Stores.size() < 2 || SE.isLoopInvariant(SE.getSCEV(Ptr), TheLoop))
+    if (Stores.size() < 2)
       return false;
-    return any_of(Stores, [&](Instruction *I) {
-      return LoopAccessInfo::blockNeedsPredication(I->getParent(), TheLoop,
-                                                   &DT);
+    const SCEV *PtrScev = SE.getSCEV(Ptr);
+    if (SE.isLoopInvariant(PtrScev, TheLoop))
+      return false;
+    if (any_of(Stores, [&](Instruction *I) {
+          return LoopAccessInfo::blockNeedsPredication(I->getParent(), TheLoop,
+                                                       &DT);
+        }))
+      return true;
+
+    auto StoreSizes = map_range(Stores, [&](Instruction *I) {
+      return DL.getTypeStoreSize(getLoadStoreType(I));
+    });
+    if (all_equal(StoreSizes))
+      return false;
+    const APInt *Step;
+    if (!match(PtrScev, m_scev_AffineAddRec(m_SCEV(), m_scev_APInt(Step),
+                                            m_SpecificLoop(TheLoop))))
+      return true;
+    return any_of(StoreSizes, [&](TypeSize Size) {
+      return Size.isScalable() || Step->abs().ult(Size.getFixedValue());
     });
   };
 
@@ -2745,7 +2767,7 @@ void AccessAnalysis::buildDependenceSets(const MemoryDepChecker &DepChecker) {
           // there is no other write to the ptr - this is an optimization to
           // catch "a[i] = a[i] + " without having to do a dependence check).
           if (((IsWrite || IsReadOnlyPtr) && AliasSetHasWrite) ||
-              (IsWrite && HasPredicatedStores(Ptr))) {
+              (IsWrite && NeedStoreDepCheck(Ptr))) {
             CheckDeps.push_back(Access);
             IsRTCheckAnalysisNeeded = true;
           }
