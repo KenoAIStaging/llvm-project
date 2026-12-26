@@ -771,7 +771,10 @@ bool llvm::UnrollRuntimeLoopRemainder(
 
   BasicBlock *PreHeader = L->getLoopPreheader();
   Instruction *PreHeaderBR = PreHeader->getTerminator();
-  SCEVExpander Expander(*SE, "loop-unroll");
+  // The trip count is computed before the loop, but it may contain divisions
+  // that the loop doesn't execute if it is left through another exit.
+  SCEVExpander Expander(*SE, "loop-unroll", /*PreserveLCSSA=*/true,
+                        /*SafeDivisorMode=*/true);
   if (!AllowExpensiveTripCount &&
       Expander.isHighCostExpansion(TripCountSC, L, SCEVExpansionBudget, TTI,
                                    PreHeaderBR)) {
@@ -868,18 +871,18 @@ bool llvm::UnrollRuntimeLoopRemainder(
   Value *BECount;
   // If there are other exits before the latch, that may cause the latch exit
   // branch to never be executed, and the latch exit count may be poison.
-  // In this case, freeze the TripCount and base BECount on the frozen
-  // TripCount. We will introduce two branches using these values, and it's
-  // important that they see a consistent value (which would not be guaranteed
-  // if were frozen independently.)
-  if ((!OtherExits.empty() || !SE->loopHasNoAbnormalExits(L)) &&
-      !isGuaranteedNotToBeUndefOrPoison(TripCount, AC, PreHeaderBR, DT)) {
-    TripCount = B.CreateFreeze(TripCount);
+  // In this case, freeze the TripCount and base BECount on the TripCount. We
+  // will introduce two branches using these values, and it's important that
+  // they see a consistent value (which would not be guaranteed if they were
+  // frozen independently, or expanded with independently frozen divisors.)
+  if (!OtherExits.empty() || !SE->loopHasNoAbnormalExits(L)) {
+    if (!isGuaranteedNotToBeUndefOrPoison(TripCount, AC, PreHeaderBR, DT))
+      TripCount = B.CreateFreeze(TripCount);
     BECount =
         B.CreateAdd(TripCount, Constant::getAllOnesValue(TripCount->getType()));
   } else {
-    // If we don't need to freeze, use SCEVExpander for BECount as well, to
-    // allow slightly better value reuse.
+    // Otherwise, use SCEVExpander for BECount as well, to allow slightly better
+    // value reuse.
     BECount =
         Expander.expandCodeFor(BECountSC, BECountSC->getType(), PreHeaderBR);
   }

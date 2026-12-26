@@ -4471,7 +4471,7 @@ define void @test8() {
 ; EPILOG:       outerloop:
 ; EPILOG-NEXT:    %i = phi i64 [ 3, %bb ], [ 0, %outerloop.loopexit ]
 ; EPILOG-NEXT:    %0 = sub i64 100, %i
-; EPILOG-NEXT:    %1 = sub i64 99, %i
+; EPILOG-NEXT:    %1 = add i64 %0, -1
 ; EPILOG-NEXT:    %xtraiter = and i64 %0, 7
 ; EPILOG-NEXT:    %2 = icmp ult i64 %1, 7
 ; EPILOG-NEXT:    br i1 %2, label %innerH.epil.preheader, label %outerloop.new
@@ -4605,7 +4605,7 @@ define void @test8() {
 ; PROLOG:       outerloop:
 ; PROLOG-NEXT:    %i = phi i64 [ 3, %bb ], [ 0, %outerloop.loopexit ]
 ; PROLOG-NEXT:    %0 = sub i64 100, %i
-; PROLOG-NEXT:    %1 = sub i64 99, %i
+; PROLOG-NEXT:    %1 = add i64 %0, -1
 ; PROLOG-NEXT:    %xtraiter = and i64 %0, 7
 ; PROLOG-NEXT:    %lcmp.mod = icmp ne i64 %xtraiter, 0
 ; PROLOG-NEXT:    br i1 %lcmp.mod, label %innerH.prol.preheader, label %innerH.prol.loopexit
