@@ -4325,6 +4325,24 @@ static VPIRMetadata getCommonMetadata(ArrayRef<VPReplicateRecipe *> Recipes) {
   return CommonMetadata;
 }
 
+/// Returns true if \p Addr depends on the result of a predicated recipe, e.g. a
+/// division. Such an address is only correct for the lanes the recipe executes
+/// for, even if SCEV finds the same expression for an address in other lanes.
+static bool dependsOnPredicatedRecipe(VPValue *Addr) {
+  SetVector<VPValue *> Worklist;
+  Worklist.insert(Addr);
+  for (unsigned I = 0; I != Worklist.size(); ++I) {
+    VPRecipeBase *R = Worklist[I]->getDefiningRecipe();
+    if (!R)
+      continue;
+    auto *RepR = dyn_cast<VPReplicateRecipe>(R);
+    if (RepR && RepR->isPredicated())
+      return true;
+    Worklist.insert_range(R->operands());
+  }
+  return false;
+}
+
 template <unsigned Opcode>
 static SmallVector<SmallVector<VPReplicateRecipe *, 4>>
 collectComplementaryPredicatedMemOps(VPlan &Plan,
@@ -4370,7 +4388,11 @@ collectComplementaryPredicatedMemOps(VPlan &Plan,
         RecipeJ = nullptr;
       }
 
-      if (HasComplementaryMask) {
+      // The address of one operation will be used for the lanes of all others.
+      if (HasComplementaryMask && none_of(Group, [](VPReplicateRecipe *RepR) {
+            return dependsOnPredicatedRecipe(
+                RepR->getOperand(Opcode == Instruction::Load ? 0 : 1));
+          })) {
         assert(Group.size() >= 2 && "must have at least 2 entries");
         AllGroups.push_back(std::move(Group));
       }
