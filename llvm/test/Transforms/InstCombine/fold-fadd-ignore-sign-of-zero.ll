@@ -301,3 +301,171 @@ define float @multi_use(float %x) {
   %r = fadd float %a, %b
   ret float %r
 }
+
+; nsz on min/max only relaxes the order of -0.0 and +0.0, so it doesn't allow
+; changing the sign of a zero operand.
+
+define float @minnum_nsz(float %x, float %y) {
+; CHECK-LABEL: define float @minnum_nsz(
+; CHECK-SAME: float [[X:%.*]], float [[Y:%.*]]) {
+; CHECK-NEXT:    [[Z:%.*]] = fadd float [[X]], 0.000000e+00
+; CHECK-NEXT:    [[R:%.*]] = call nsz float @llvm.minnum.f32(float [[Z]], float [[Y]])
+; CHECK-NEXT:    ret float [[R]]
+;
+  %z = fadd float %x, 0.000000e+00
+  %r = call nsz float @llvm.minnum.f32(float %z, float %y)
+  ret float %r
+}
+
+define float @maxnum_nsz(float %x, float %y) {
+; CHECK-LABEL: define float @maxnum_nsz(
+; CHECK-SAME: float [[X:%.*]], float [[Y:%.*]]) {
+; CHECK-NEXT:    [[Z:%.*]] = fadd float [[X]], 0.000000e+00
+; CHECK-NEXT:    [[R:%.*]] = call nsz float @llvm.maxnum.f32(float [[Z]], float [[Y]])
+; CHECK-NEXT:    ret float [[R]]
+;
+  %z = fadd float %x, 0.000000e+00
+  %r = call nsz float @llvm.maxnum.f32(float %z, float %y)
+  ret float %r
+}
+
+define float @minimum_nsz(float %x, float %y) {
+; CHECK-LABEL: define float @minimum_nsz(
+; CHECK-SAME: float [[X:%.*]], float [[Y:%.*]]) {
+; CHECK-NEXT:    [[Z:%.*]] = fadd float [[X]], 0.000000e+00
+; CHECK-NEXT:    [[R:%.*]] = call nsz float @llvm.minimum.f32(float [[Z]], float [[Y]])
+; CHECK-NEXT:    ret float [[R]]
+;
+  %z = fadd float %x, 0.000000e+00
+  %r = call nsz float @llvm.minimum.f32(float %z, float %y)
+  ret float %r
+}
+
+define float @maximum_nsz(float %x, float %y) {
+; CHECK-LABEL: define float @maximum_nsz(
+; CHECK-SAME: float [[X:%.*]], float [[Y:%.*]]) {
+; CHECK-NEXT:    [[Z:%.*]] = fadd float [[X]], 0.000000e+00
+; CHECK-NEXT:    [[R:%.*]] = call nsz float @llvm.maximum.f32(float [[Z]], float [[Y]])
+; CHECK-NEXT:    ret float [[R]]
+;
+  %z = fadd float %x, 0.000000e+00
+  %r = call nsz float @llvm.maximum.f32(float %z, float %y)
+  ret float %r
+}
+
+define float @minimumnum_nsz(float %x, float %y) {
+; CHECK-LABEL: define float @minimumnum_nsz(
+; CHECK-SAME: float [[X:%.*]], float [[Y:%.*]]) {
+; CHECK-NEXT:    [[Z:%.*]] = fadd float [[X]], 0.000000e+00
+; CHECK-NEXT:    [[R:%.*]] = call nsz float @llvm.minimumnum.f32(float [[Z]], float [[Y]])
+; CHECK-NEXT:    ret float [[R]]
+;
+  %z = fadd float %x, 0.000000e+00
+  %r = call nsz float @llvm.minimumnum.f32(float %z, float %y)
+  ret float %r
+}
+
+define float @maximumnum_nsz(float %x, float %y) {
+; CHECK-LABEL: define float @maximumnum_nsz(
+; CHECK-SAME: float [[X:%.*]], float [[Y:%.*]]) {
+; CHECK-NEXT:    [[Z:%.*]] = fadd float [[X]], 0.000000e+00
+; CHECK-NEXT:    [[R:%.*]] = call nsz float @llvm.maximumnum.f32(float [[Z]], float [[Y]])
+; CHECK-NEXT:    ret float [[R]]
+;
+  %z = fadd float %x, 0.000000e+00
+  %r = call nsz float @llvm.maximumnum.f32(float %z, float %y)
+  ret float %r
+}
+
+define float @vector_reduce_fmin_nsz(<2 x float> %x) {
+; CHECK-LABEL: define float @vector_reduce_fmin_nsz(
+; CHECK-SAME: <2 x float> [[X:%.*]]) {
+; CHECK-NEXT:    [[Z:%.*]] = fadd <2 x float> [[X]], zeroinitializer
+; CHECK-NEXT:    [[R:%.*]] = call nsz float @llvm.vector.reduce.fmin.v2f32(<2 x float> [[Z]])
+; CHECK-NEXT:    ret float [[R]]
+;
+  %z = fadd <2 x float> %x, zeroinitializer
+  %r = call nsz float @llvm.vector.reduce.fmin.v2f32(<2 x float> %z)
+  ret float %r
+}
+
+define float @vector_reduce_fmaximum_nsz(<2 x float> %x) {
+; CHECK-LABEL: define float @vector_reduce_fmaximum_nsz(
+; CHECK-SAME: <2 x float> [[X:%.*]]) {
+; CHECK-NEXT:    [[Z:%.*]] = fadd <2 x float> [[X]], zeroinitializer
+; CHECK-NEXT:    [[R:%.*]] = call nsz float @llvm.vector.reduce.fmaximum.v2f32(<2 x float> [[Z]])
+; CHECK-NEXT:    ret float [[R]]
+;
+  %z = fadd <2 x float> %x, zeroinitializer
+  %r = call nsz float @llvm.vector.reduce.fmaximum.v2f32(<2 x float> %z)
+  ret float %r
+}
+
+; nsz is inferred here, because %sign can't be a zero.
+define float @minimum_inferred_nsz(float %x, float %y, float %w) {
+; CHECK-LABEL: define float @minimum_inferred_nsz(
+; CHECK-SAME: float [[X:%.*]], float [[Y:%.*]], float [[W:%.*]]) {
+; CHECK-NEXT:    [[SIGN:%.*]] = call float @llvm.copysign.f32(float 2.000000e+00, float [[Y]])
+; CHECK-NEXT:    [[Z:%.*]] = fadd float [[X]], 0.000000e+00
+; CHECK-NEXT:    [[MIN:%.*]] = call nsz float @llvm.minimum.f32(float [[SIGN]], float [[Z]])
+; CHECK-NEXT:    [[ABS:%.*]] = call float @llvm.fabs.f32(float [[W]])
+; CHECK-NEXT:    [[POS:%.*]] = fadd float [[ABS]], 1.000000e+00
+; CHECK-NEXT:    [[R:%.*]] = fmul float [[MIN]], [[POS]]
+; CHECK-NEXT:    ret float [[R]]
+;
+  %sign = call float @llvm.copysign.f32(float 2.000000e+00, float %y)
+  %z = fadd float %x, 0.000000e+00
+  %min = call float @llvm.minimum.f32(float %sign, float %z)
+  %abs = call float @llvm.fabs.f32(float %w)
+  %pos = fadd float %abs, 1.000000e+00
+  %r = fmul float %min, %pos
+  ret float %r
+}
+
+; This is not fabs for -0.0.
+define float @select_fneg_maxnum_nsz(float %x, float %y) {
+; CHECK-LABEL: define float @select_fneg_maxnum_nsz(
+; CHECK-SAME: float [[X:%.*]], float [[Y:%.*]]) {
+; CHECK-NEXT:    [[CMP:%.*]] = fcmp nnan olt float [[X]], 0.000000e+00
+; CHECK-NEXT:    [[NEG:%.*]] = fneg float [[X]]
+; CHECK-NEXT:    [[SEL:%.*]] = select nnan i1 [[CMP]], float [[NEG]], float [[X]]
+; CHECK-NEXT:    [[R:%.*]] = call nsz float @llvm.maxnum.f32(float [[SEL]], float [[Y]])
+; CHECK-NEXT:    ret float [[R]]
+;
+  %cmp = fcmp nnan olt float %x, 0.000000e+00
+  %neg = fneg float %x
+  %sel = select i1 %cmp, float %neg, float %x
+  %r = call nsz float @llvm.maxnum.f32(float %sel, float %y)
+  ret float %r
+}
+
+; This is not minnum nsz for zeros of different sign.
+define float @select_min_maxnum_nsz(float %x, float %y, float %w) {
+; CHECK-LABEL: define float @select_min_maxnum_nsz(
+; CHECK-SAME: float [[X:%.*]], float [[Y:%.*]], float [[W:%.*]]) {
+; CHECK-NEXT:    [[CMP:%.*]] = fcmp nnan olt float [[X]], [[Y]]
+; CHECK-NEXT:    [[SEL:%.*]] = select i1 [[CMP]], float [[X]], float [[Y]]
+; CHECK-NEXT:    [[R:%.*]] = call nsz float @llvm.maxnum.f32(float [[SEL]], float [[W]])
+; CHECK-NEXT:    ret float [[R]]
+;
+  %cmp = fcmp nnan olt float %x, %y
+  %sel = select i1 %cmp, float %x, float %y
+  %r = call nsz float @llvm.maxnum.f32(float %sel, float %w)
+  ret float %r
+}
+
+; The sign of a zero in %max doesn't matter, so it doesn't matter in %sel.
+define i32 @select_min_maxnum_nsz_fptosi(float %x, float %y, float %w) {
+; CHECK-LABEL: define i32 @select_min_maxnum_nsz_fptosi(
+; CHECK-SAME: float [[X:%.*]], float [[Y:%.*]], float [[W:%.*]]) {
+; CHECK-NEXT:    [[SEL:%.*]] = call nnan nsz float @llvm.minnum.f32(float [[X]], float [[Y]])
+; CHECK-NEXT:    [[MAX:%.*]] = call nsz float @llvm.maxnum.f32(float [[SEL]], float [[W]])
+; CHECK-NEXT:    [[R:%.*]] = fptosi float [[MAX]] to i32
+; CHECK-NEXT:    ret i32 [[R]]
+;
+  %cmp = fcmp nnan olt float %x, %y
+  %sel = select i1 %cmp, float %x, float %y
+  %max = call nsz float @llvm.maxnum.f32(float %sel, float %w)
+  %r = fptosi float %max to i32
+  ret i32 %r
+}

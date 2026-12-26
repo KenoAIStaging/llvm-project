@@ -4697,7 +4697,8 @@ static Instruction *foldSelectAndOrPowerOfTwo(SelectInst &SI,
 }
 
 // Return true if no use can observe the sign of zero of the select result,
-// looking through phis, selects and the loop back edge to the select itself.
+// looking through phis, selects, minnum/maxnum and the loop back edge to the
+// select itself.
 static bool isSelectZeroSignInsignificant(SelectInst &SI) {
   // Bound the number of uses to look through to keep the compile time in
   // check.
@@ -4714,7 +4715,9 @@ static bool isSelectZeroSignInsignificant(SelectInst &SI) {
         continue;
       if (canIgnoreSignBitOfZero(U))
         continue;
-      if (isa<PHINode, SelectInst>(User)) {
+      if (isa<PHINode, SelectInst>(User) ||
+          match(User, m_CombineOr(m_FMinNum(m_Value(), m_Value()),
+                                  m_FMaxNum(m_Value(), m_Value())))) {
         if (Visited.insert(User).second)
           Worklist.push_back(User);
         continue;

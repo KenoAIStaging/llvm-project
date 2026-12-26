@@ -1765,10 +1765,38 @@ std::optional<bool> llvm::computeKnownFPSignBit(const Value *V,
   return Known.getSignBit();
 }
 
+/// Return true if nsz on a call to \p IID only relaxes the order of -0.0 and
+/// +0.0, and does not allow changing the sign of a zero operand as usual.
+static bool hasMinMaxNszSemantics(Intrinsic::ID IID) {
+  switch (IID) {
+  case Intrinsic::minnum:
+  case Intrinsic::maxnum:
+  case Intrinsic::minimum:
+  case Intrinsic::maximum:
+  case Intrinsic::minimumnum:
+  case Intrinsic::maximumnum:
+  case Intrinsic::vector_reduce_fmin:
+  case Intrinsic::vector_reduce_fmax:
+  case Intrinsic::vector_reduce_fminimum:
+  case Intrinsic::vector_reduce_fmaximum:
+  case Intrinsic::vector_reduce_fminimumnum:
+  case Intrinsic::vector_reduce_fmaximumnum:
+  case Intrinsic::vp_reduce_fmin:
+  case Intrinsic::vp_reduce_fmax:
+  case Intrinsic::vp_reduce_fminimum:
+  case Intrinsic::vp_reduce_fmaximum:
+    return true;
+  default:
+    return false;
+  }
+}
+
 bool llvm::canIgnoreSignBitOfZero(const Use &U) {
   auto *User = cast<Instruction>(U.getUser());
   if (auto *FPOp = dyn_cast<FPMathOperator>(User)) {
-    if (FPOp->hasNoSignedZeros())
+    auto *II = dyn_cast<IntrinsicInst>(User);
+    if (FPOp->hasNoSignedZeros() &&
+        !(II && hasMinMaxNszSemantics(II->getIntrinsicID())))
       return true;
   }
 
