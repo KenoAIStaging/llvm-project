@@ -124,7 +124,7 @@ define float @maximumnum_neg_neg_vec_fmf(float %x, float %y) {
 ; CHECK-LABEL: define float @maximumnum_neg_neg_vec_fmf(
 ; CHECK-SAME: float [[X:%.*]], float [[Y:%.*]]) {
 ; CHECK-NEXT:    [[TMP1:%.*]] = call fast float @llvm.minimumnum.f32(float [[X]], float [[Y]])
-; CHECK-NEXT:    [[R:%.*]] = fneg fast float [[TMP1]]
+; CHECK-NEXT:    [[R:%.*]] = fneg reassoc nnan ninf arcp contract afn float [[TMP1]]
 ; CHECK-NEXT:    ret float [[R]]
 ;
   %negx = fsub arcp float -0.0, %x
@@ -137,7 +137,7 @@ define float @maximumnum_unary_neg_neg_vec_fmf(float %x, float %y) {
 ; CHECK-LABEL: define float @maximumnum_unary_neg_neg_vec_fmf(
 ; CHECK-SAME: float [[X:%.*]], float [[Y:%.*]]) {
 ; CHECK-NEXT:    [[TMP1:%.*]] = call fast float @llvm.minimumnum.f32(float [[X]], float [[Y]])
-; CHECK-NEXT:    [[R:%.*]] = fneg fast float [[TMP1]]
+; CHECK-NEXT:    [[R:%.*]] = fneg reassoc nnan ninf arcp contract afn float [[TMP1]]
 ; CHECK-NEXT:    ret float [[R]]
 ;
   %negx = fneg arcp float %x

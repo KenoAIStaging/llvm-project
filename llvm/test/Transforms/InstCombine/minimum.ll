@@ -315,6 +315,42 @@ define <2 x double> @unary_neg_neg_vec_fmf(<2 x double> %x, <2 x double> %y) {
   ret <2 x double> %r
 }
 
+; nsz on the call only relaxes the order of -0.0 and +0.0, so it must not be
+; copied to the fneg.
+
+define double @unary_neg_neg_nsz(double %x, double %y) {
+; CHECK-LABEL: @unary_neg_neg_nsz(
+; CHECK-NEXT:    [[TMP1:%.*]] = call nsz double @llvm.maximum.f64(double [[X:%.*]], double [[Y:%.*]])
+; CHECK-NEXT:    [[R:%.*]] = fneg double [[TMP1]]
+; CHECK-NEXT:    ret double [[R]]
+;
+  %negx = fneg double %x
+  %negy = fneg double %y
+  %r = call nsz double @llvm.minimum.f64(double %negx, double %negy)
+  ret double %r
+}
+
+; The minimum is %neg.add, which is -0.0 if %x is a zero.
+
+define double @unary_neg_neg_nsz_known_order(double %x, i8 %y, double %z) {
+; CHECK-LABEL: @unary_neg_neg_nsz_known_order(
+; CHECK-NEXT:    [[SQRT:%.*]] = call double @llvm.sqrt.f64(double [[X:%.*]])
+; CHECK-NEXT:    [[ADD:%.*]] = fadd double [[SQRT]], 0.000000e+00
+; CHECK-NEXT:    [[MIN:%.*]] = fneg double [[ADD]]
+; CHECK-NEXT:    [[R:%.*]] = fmul double [[Z:%.*]], [[MIN]]
+; CHECK-NEXT:    ret double [[R]]
+;
+  %sqrt = call double @llvm.sqrt.f64(double %x)
+  %add = fadd double %sqrt, 0.0
+  %neg.add = fneg double %add
+  %conv = uitofp i8 %y to double
+  %sub = fsub double -1.0, %conv
+  %neg.sub = fneg double %sub
+  %min = call nsz double @llvm.minimum.f64(double %neg.add, double %neg.sub)
+  %r = fmul double %min, %z
+  ret double %r
+}
+
 ; 1 extra use of an intermediate value should still allow the fold,
 ; but 2 would require more instructions than we started with.
 
