@@ -2667,15 +2667,22 @@ void AccessAnalysis::buildDependenceSets(const MemoryDepChecker &DepChecker) {
   });
 
   // Multiple stores to the same loop-varying pointer need a dependence check if
-  // any of them is predicated, as vectorization may reorder them across
-  // iterations. Stores to invariant addresses are handled separately.
+  // they do not write the same bytes in every iteration, i.e. if any of them is
+  // predicated or only writes to the pointer if a phi selects it, or if they
+  // have different sizes. Otherwise the last store overwrites the others, and
+  // vectorization may reorder them. Stores to invariant addresses are handled
+  // separately.
   ScalarEvolution &SE = *PSE.getSE();
-  auto HasPredicatedStores = [&](Value *Ptr) {
+  const DataLayout &DL = TheLoop->getHeader()->getDataLayout();
+  auto NeedStoreDepCheck = [&](Value *Ptr) {
     auto Stores = DepChecker.getInstructionsForAccess(Ptr, /*IsWrite=*/true);
     if (Stores.size() < 2 || SE.isLoopInvariant(SE.getSCEV(Ptr), TheLoop))
       return false;
+    TypeSize FirstSize = DL.getTypeStoreSize(getLoadStoreType(Stores.front()));
     return any_of(Stores, [&](Instruction *I) {
-      return LoopAccessInfo::blockNeedsPredication(I->getParent(), TheLoop,
+      return getLoadStorePointerOperand(I) != Ptr ||
+             DL.getTypeStoreSize(getLoadStoreType(I)) != FirstSize ||
+             LoopAccessInfo::blockNeedsPredication(I->getParent(), TheLoop,
                                                    &DT);
     });
   };
@@ -2745,7 +2752,7 @@ void AccessAnalysis::buildDependenceSets(const MemoryDepChecker &DepChecker) {
           // there is no other write to the ptr - this is an optimization to
           // catch "a[i] = a[i] + " without having to do a dependence check).
           if (((IsWrite || IsReadOnlyPtr) && AliasSetHasWrite) ||
-              (IsWrite && HasPredicatedStores(Ptr))) {
+              (IsWrite && NeedStoreDepCheck(Ptr))) {
             CheckDeps.push_back(Access);
             IsRTCheckAnalysisNeeded = true;
           }
@@ -3354,6 +3361,34 @@ MemoryDepChecker::getDependenceDistanceStrideAndSize(
                                       TypeByteSize, AIsWrite, BIsWrite);
 }
 
+/// Given two accesses \p A and \p B through the same pointer \p Ptr, with A
+/// before B in program order, check if B cannot overlap A of a later iteration.
+/// Unlike in the general case, the step does not need to be a multiple of the
+/// access sizes, and may be less than one of them.
+static bool isForwardThroughSamePointer(PredicatedScalarEvolution &PSE,
+                                        const Loop *L, const DominatorTree *DT,
+                                        Value *Ptr, Instruction *A,
+                                        Instruction *B) {
+  // Only handle accesses to Ptr that are executed in every iteration. Then the
+  // pointer does not wrap, as it always points into the same object.
+  if (any_of(ArrayRef({A, B}), [&](Instruction *I) {
+        return getLoadStorePointerOperand(I) != Ptr ||
+               LoopAccessInfo::blockNeedsPredication(I->getParent(), L, DT);
+      }))
+    return false;
+
+  const APInt *Step;
+  if (!match(PSE.getSCEV(Ptr), m_scev_AffineAddRec(m_SCEV(), m_scev_APInt(Step),
+                                                   m_SpecificLoop(L))))
+    return false;
+
+  // If the pointer moves up, A of the next iteration must not start before the
+  // end of B. If it moves down, it must not end after the start of B.
+  TypeSize Size = A->getDataLayout().getTypeStoreSize(
+      getLoadStoreType(Step->isNegative() ? A : B));
+  return Size.isFixed() && Step->abs().uge(Size.getFixedValue());
+}
+
 MemoryDepChecker::Dependence::DepType
 MemoryDepChecker::isDependent(const MemAccessInfo &A, unsigned AIdx,
                               const MemAccessInfo &B, unsigned BIdx) {
@@ -3377,6 +3412,10 @@ MemoryDepChecker::isDependent(const MemAccessInfo &A, unsigned AIdx,
   auto Res =
       getDependenceDistanceStrideAndSize(A, InstMap[AIdx], B, InstMap[BIdx]);
   if (std::holds_alternative<Dependence::DepType>(Res)) {
+    if (A.getPointer() == B.getPointer() &&
+        isForwardThroughSamePointer(PSE, InnermostLoop, DT, A.getPointer(),
+                                    InstMap[AIdx], InstMap[BIdx]))
+      return Dependence::Forward;
     if (std::get<Dependence::DepType>(Res) == Dependence::Unknown &&
         CheckCompletelyBeforeOrAfter())
       return Dependence::NoDep;
