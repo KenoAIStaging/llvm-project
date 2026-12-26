@@ -2466,7 +2466,12 @@ bool LoopVectorizationCostModel::isPredicatedInst(Instruction *I) const {
   // the loop unconditionally, but now execute under a tail-fold mask (only)
   // having at least one active lane (the first). If the side-effects of the
   // instruction are invariant, executing it w/o (the tail-folding) mask is safe
-  // - it will cause the same side-effects as when masked.
+  // - it will cause the same side-effects as when masked. This requires that
+  // the invariant operand is also correct for inactive lanes.
+  auto IsInvariantForAllLanes = [this](Value *V) {
+    return Legal->isInvariant(V) &&
+           !Legal->dependsOnPredicatedInst(V, /*AllBlocks=*/true);
+  };
   switch(I->getOpcode()) {
   default:
     llvm_unreachable(
@@ -2479,19 +2484,19 @@ bool LoopVectorizationCostModel::isPredicatedInst(Instruction *I) const {
     return true;
   case Instruction::Load:
     // If the address is loop invariant no predication is needed.
-    return !Legal->isInvariant(getLoadStorePointerOperand(I));
+    return !IsInvariantForAllLanes(getLoadStorePointerOperand(I));
   case Instruction::Store: {
     // For stores, we need to prove both speculation safety (which follows from
     // the same argument as loads), but also must prove the value being stored
     // is correct.  The easiest form of the later is to require that all values
     // stored are the same.
-    return !(Legal->isInvariant(getLoadStorePointerOperand(I)) &&
+    return !(IsInvariantForAllLanes(getLoadStorePointerOperand(I)) &&
              TheLoop->isLoopInvariant(cast<StoreInst>(I)->getValueOperand()));
   }
   case Instruction::UDiv:
   case Instruction::URem:
     // If the divisor is loop-invariant no predication is needed.
-    return !Legal->isInvariant(I->getOperand(1));
+    return !IsInvariantForAllLanes(I->getOperand(1));
   case Instruction::SDiv:
   case Instruction::SRem:
     // Conservative for now, since masked-off lanes may be poison and could
@@ -2783,7 +2788,8 @@ void LoopVectorizationCostModel::collectLoopUniforms(ElementCount VF) {
     if (isa<StoreInst>(I) && I->getOperand(0) == Ptr)
       return false;
     return getLoadStorePointerOperand(I) == Ptr &&
-           (IsUniformDecision(I, VF) || Legal->isInvariant(Ptr));
+           (IsUniformDecision(I, VF) ||
+            Legal->isUniform(Ptr, /*VF=*/std::nullopt));
   };
 
   // Holds a list of values which are known to have at least one uniform use.
@@ -4700,27 +4706,13 @@ void LoopVectorizationCostModel::setCostBasedWideningDecision(ElementCount VF) {
         continue;
 
       if (isUniformMemOp(I, VF)) {
+        // Scalarization of fixed length vectors "just works". For scalable
+        // vectors, we have dedicated lowering for unpredicated uniform loads
+        // and stores. When folding the tail, stores of a variant value and
+        // accesses whose address can be wrong for inactive lanes are
+        // predicated.
         auto IsLegalToScalarize = [&]() {
-          if (!VF.isScalable())
-            // Scalarization of fixed length vectors "just works".
-            return true;
-
-          // We have dedicated lowering for unpredicated uniform loads and
-          // stores.  Note that even with tail folding we know that at least
-          // one lane is active (i.e. generalized predication is not possible
-          // here), and the logic below depends on this fact.
-          if (!foldTailByMasking())
-            return true;
-
-          // For scalable vectors, a uniform memop load is always
-          // uniform-by-parts  and we know how to scalarize that.
-          if (isa<LoadInst>(I))
-            return true;
-
-          // A uniform store isn't neccessarily uniform-by-part
-          // and we can't assume scalarization.
-          auto &SI = cast<StoreInst>(I);
-          return TheLoop->isLoopInvariant(SI.getValueOperand());
+          return !VF.isScalable() || !isPredicatedInst(&I);
         };
 
         const InstructionCost GatherScatterCost =
