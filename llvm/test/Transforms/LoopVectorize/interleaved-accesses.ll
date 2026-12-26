@@ -1431,6 +1431,56 @@ for.end:
   ret void
 }
 
+; %l.1 partially overlaps an earlier store and must not be moved before it.
+define void @load_partially_overlapping_store(ptr %a, ptr noalias %b) {
+; CHECK-LABEL: @load_partially_overlapping_store(
+; CHECK-NEXT:  entry:
+; CHECK-NEXT:    [[A_M29:%.*]] = getelementptr i8, ptr [[A:%.*]], i64 -29
+; CHECK-NEXT:    [[A_M25:%.*]] = getelementptr i8, ptr [[A]], i64 -25
+; CHECK-NEXT:    br label [[LOOP:%.*]]
+; CHECK:       loop:
+; CHECK-NEXT:    [[IV:%.*]] = phi i64 [ 0, [[ENTRY:%.*]] ], [ [[IV_NEXT:%.*]], [[LOOP]] ]
+; CHECK-NEXT:    [[OFF:%.*]] = shl i64 [[IV]], 3
+; CHECK-NEXT:    [[GEP_0:%.*]] = getelementptr inbounds i8, ptr [[A_M29]], i64 [[OFF]]
+; CHECK-NEXT:    [[L_0:%.*]] = load i32, ptr [[GEP_0]], align 1
+; CHECK-NEXT:    [[GEP_A:%.*]] = getelementptr inbounds i8, ptr [[A]], i64 [[OFF]]
+; CHECK-NEXT:    store i32 0, ptr [[GEP_A]], align 1
+; CHECK-NEXT:    [[GEP_1:%.*]] = getelementptr inbounds i8, ptr [[A_M25]], i64 [[OFF]]
+; CHECK-NEXT:    [[L_1:%.*]] = load i32, ptr [[GEP_1]], align 1
+; CHECK-NEXT:    [[ADD:%.*]] = add i32 [[L_0]], [[L_1]]
+; CHECK-NEXT:    [[GEP_B:%.*]] = getelementptr inbounds nuw [4 x i8], ptr [[B:%.*]], i64 [[IV]]
+; CHECK-NEXT:    store i32 [[ADD]], ptr [[GEP_B]], align 4
+; CHECK-NEXT:    [[IV_NEXT]] = add nuw nsw i64 [[IV]], 1
+; CHECK-NEXT:    [[EC:%.*]] = icmp eq i64 [[IV_NEXT]], 4
+; CHECK-NEXT:    br i1 [[EC]], label [[EXIT:%.*]], label [[LOOP]]
+; CHECK:       exit:
+; CHECK-NEXT:    ret void
+;
+entry:
+  %a.m29 = getelementptr i8, ptr %a, i64 -29
+  %a.m25 = getelementptr i8, ptr %a, i64 -25
+  br label %loop
+
+loop:
+  %iv = phi i64 [ 0, %entry ], [ %iv.next, %loop ]
+  %off = shl i64 %iv, 3
+  %gep.0 = getelementptr inbounds i8, ptr %a.m29, i64 %off
+  %l.0 = load i32, ptr %gep.0, align 1
+  %gep.a = getelementptr inbounds i8, ptr %a, i64 %off
+  store i32 0, ptr %gep.a, align 1
+  %gep.1 = getelementptr inbounds i8, ptr %a.m25, i64 %off
+  %l.1 = load i32, ptr %gep.1, align 1
+  %add = add i32 %l.0, %l.1
+  %gep.b = getelementptr inbounds i32, ptr %b, i64 %iv
+  store i32 %add, ptr %gep.b, align 4
+  %iv.next = add nuw nsw i64 %iv, 1
+  %ec = icmp eq i64 %iv.next, 4
+  br i1 %ec, label %exit, label %loop
+
+exit:
+  ret void
+}
+
 ; PR34743: Ensure that a cast which needs to sink after a load that belongs to
 ; an interleaved group, indeeded gets sunk.
 
