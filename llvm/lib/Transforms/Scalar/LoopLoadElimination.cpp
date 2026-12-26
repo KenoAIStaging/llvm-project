@@ -165,6 +165,23 @@ public:
                          ProfileSummaryInfo* PSI)
       : L(L), LI(LI), LAI(LAI), DT(DT), BFI(BFI), PSI(PSI), PSE(LAI.getPSE()) {}
 
+  /// Return true if \p Store may write any of the bytes that \p Load reads in
+  /// the same iteration.
+  bool mayOverlapInSameIteration(LoadInst *Load, StoreInst *Store) {
+    ScalarEvolution &SE = *PSE.getSE();
+    const SCEV *Dist = SE.getMinusSCEV(PSE.getSCEV(Load->getPointerOperand()),
+                                       PSE.getSCEV(Store->getPointerOperand()));
+    if (isa<SCEVCouldNotCompute>(Dist))
+      return true;
+    const SCEV *StoreSize =
+        SE.getStoreSizeOfExpr(Dist->getType(), getLoadStoreType(Store));
+    const SCEV *LoadSize =
+        SE.getStoreSizeOfExpr(Dist->getType(), getLoadStoreType(Load));
+    return !SE.isKnownPredicate(ICmpInst::ICMP_SGE, Dist, StoreSize) &&
+           !SE.isKnownPredicate(ICmpInst::ICMP_SLE, Dist,
+                                SE.getNegativeSCEV(LoadSize));
+  }
+
   /// Look through the loop-carried and loop-independent dependences in
   /// this loop and find store->load dependences.
   ///
@@ -199,13 +216,22 @@ public:
         continue;
       }
 
-      if (Dep.isBackward())
+      if (Dep.isBackward()) {
         // Note that the designations source and destination follow the program
         // order, i.e. source is always first.  (The direction is given by the
         // DepType.)
         std::swap(Source, Destination);
-      else
+
+        // LAA only reports that the store overwrites the loaded bytes in a
+        // later iteration.  If the store is before the load, it may also write
+        // a part of the bytes that the load reads in the same iteration.
+        auto *Load = dyn_cast<LoadInst>(Source);
+        auto *Store = dyn_cast<StoreInst>(Destination);
+        if (Load && Store && mayOverlapInSameIteration(Load, Store))
+          LoadsWithUnsafeDependence.insert(Load);
+      } else {
         assert(Dep.isForward() && "Needs to be a forward dependence");
+      }
 
       auto *Store = dyn_cast<StoreInst>(Source);
       if (!Store)
