@@ -424,8 +424,18 @@ public:
   /// SCEV.
   LLVM_ABI bool isInvariant(Value *V) const;
 
+  /// Returns true if \p V, or a value it is computed from, is only correct for
+  /// active lanes. This is the case for the result of an instruction that is
+  /// executed conditionally and cannot be speculated, like a division, and for
+  /// a phi of different values in a conditional block. If the first lane is
+  /// inactive, its value of \p V must not be used for the other lanes, even if
+  /// SCEV can relate the lanes.
+  LLVM_ABI bool dependsOnPredicatedInst(Value *V) const;
+
   /// Returns true if value V is uniform across \p VF lanes, when \p VF is
   /// provided, and otherwise if \p V is invariant across all loop iterations.
+  /// In both cases, the value of the first lane can be used for all active
+  /// lanes.
   LLVM_ABI bool isUniform(Value *V, std::optional<ElementCount> VF) const;
 
   /// A uniform memory op is a load or store which accesses the same memory
