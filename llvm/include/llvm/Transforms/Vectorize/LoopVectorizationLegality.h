@@ -413,7 +413,8 @@ public:
   /// pointer itself is an induction variable.
   /// This check allows us to vectorize A[idx] into a wide load/store.
   /// Returns:
-  /// 0 - Stride is unknown or non-consecutive.
+  /// 0 - Stride is unknown or non-consecutive, or the address can be wrong for
+  ///     the first lane, see dependsOnPredicatedInst.
   /// 1 - Address is consecutive.
   /// -1 - Address is consecutive, and decreasing.
   /// NOTE: This method must only be used before modifying the original scalar
