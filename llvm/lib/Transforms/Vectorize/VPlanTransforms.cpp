@@ -2410,12 +2410,17 @@ struct VPCSEDenseMapInfo : public DenseMapInfo<VPSingleDefRecipe *> {
 
   /// Check equality of underlying data of \p L and \p R.
   static bool isEqual(const VPSingleDefRecipe *L, const VPSingleDefRecipe *R) {
+    return equal(L->operands(), R->operands()) && isSameOperation(L, R);
+  }
+
+  /// Check equality of underlying data of \p L and \p R except for operands.
+  static bool isSameOperation(const VPSingleDefRecipe *L,
+                              const VPSingleDefRecipe *R) {
     if (L->getVPRecipeID() != R->getVPRecipeID() ||
         vputils::getOpcodeOrIntrinsicID(L) !=
             vputils::getOpcodeOrIntrinsicID(R) ||
         getGEPSourceElementType(L) != getGEPSourceElementType(R) ||
-        vputils::isSingleScalar(L) != vputils::isSingleScalar(R) ||
-        !equal(L->operands(), R->operands()))
+        vputils::isSingleScalar(L) != vputils::isSingleScalar(R))
       return false;
     assert(vputils::getOpcodeOrIntrinsicID(L) &&
            vputils::getOpcodeOrIntrinsicID(R) &&
@@ -4325,24 +4330,6 @@ static VPIRMetadata getCommonMetadata(ArrayRef<VPReplicateRecipe *> Recipes) {
   return CommonMetadata;
 }
 
-/// Returns true if \p Addr depends on the result of a predicated recipe, e.g. a
-/// division. Such an address is only correct for the lanes the recipe executes
-/// for, even if SCEV finds the same expression for an address in other lanes.
-static bool dependsOnPredicatedRecipe(VPValue *Addr) {
-  SetVector<VPValue *> Worklist;
-  Worklist.insert(Addr);
-  for (unsigned I = 0; I != Worklist.size(); ++I) {
-    VPRecipeBase *R = Worklist[I]->getDefiningRecipe();
-    if (!R)
-      continue;
-    auto *RepR = dyn_cast<VPReplicateRecipe>(R);
-    if (RepR && RepR->isPredicated())
-      return true;
-    Worklist.insert_range(R->operands());
-  }
-  return false;
-}
-
 template <unsigned Opcode>
 static SmallVector<SmallVector<VPReplicateRecipe *, 4>>
 collectComplementaryPredicatedMemOps(VPlan &Plan,
@@ -4388,11 +4375,7 @@ collectComplementaryPredicatedMemOps(VPlan &Plan,
         RecipeJ = nullptr;
       }
 
-      // The address of one operation will be used for the lanes of all others.
-      if (HasComplementaryMask && none_of(Group, [](VPReplicateRecipe *RepR) {
-            return dependsOnPredicatedRecipe(
-                RepR->getOperand(Opcode == Instruction::Load ? 0 : 1));
-          })) {
+      if (HasComplementaryMask) {
         assert(Group.size() >= 2 && "must have at least 2 entries");
         AllGroups.push_back(std::move(Group));
       }
@@ -4412,23 +4395,23 @@ findRecipeWithMinAlign(ArrayRef<VPReplicateRecipe *> Group) {
   });
 }
 
-/// The address \p Addr is used for the lanes of all memory operations in
-/// \p Group, so only keep flags valid for all their addresses, which are
-/// operand \p AddrIdx of each member.
-static void intersectAddressFlags(VPValue *Addr,
-                                  ArrayRef<VPReplicateRecipe *> Group,
-                                  unsigned AddrIdx) {
-  auto *AddrR = dyn_cast<VPRecipeWithIRFlags>(Addr);
-  if (!AddrR)
-    return;
-  for (VPReplicateRecipe *R : Group) {
-    auto *OtherR = dyn_cast<VPRecipeWithIRFlags>(R->getOperand(AddrIdx));
-    if (OtherR && OtherR->getVPRecipeID() == AddrR->getVPRecipeID() &&
-        vputils::getOpcode(OtherR) == vputils::getOpcode(AddrR))
-      AddrR->intersectFlags(*OtherR);
-    else
-      AddrR->dropPoisonGeneratingFlags();
-  }
+/// Returns true if \p A and \p B are computed by the same operations from the
+/// same values. Only keeps flags of \p A that \p B also has, so that \p A can
+/// be used for all lanes \p B is correct for. The same SCEV expression is not
+/// enough for that. The expressions can be the same because of a flag, or \p A
+/// can depend on a division that is predicated for these lanes.
+static bool matchAndIntersectFlags(VPValue *A, VPValue *B) {
+  if (A == B)
+    return true;
+  auto *RA = dyn_cast_or_null<VPSingleDefRecipe>(A->getDefiningRecipe());
+  auto *RB = dyn_cast_or_null<VPSingleDefRecipe>(B->getDefiningRecipe());
+  if (!RA || !RB || !VPCSEDenseMapInfo::canHandle(RA) ||
+      RA->mayReadFromMemory() || !VPCSEDenseMapInfo::isSameOperation(RA, RB) ||
+      !equal(RA->operands(), RB->operands(), matchAndIntersectFlags))
+    return false;
+  if (auto *RFlags = dyn_cast<VPRecipeWithIRFlags>(RA))
+    RFlags->intersectFlags(*cast<VPRecipeWithIRFlags>(RB));
+  return true;
 }
 
 void VPlanTransforms::hoistPredicatedLoads(VPlan &Plan,
@@ -4451,6 +4434,13 @@ void VPlanTransforms::hoistPredicatedLoads(VPlan &Plan,
     if (!LoadLoc || !canHoistOrSinkWithNoAliasCheck(*LoadLoc, FirstBB, LastBB))
       continue;
 
+    // The address of EarliestLoad will be used for the lanes of all loads.
+    VPValue *Addr = EarliestLoad->getOperand(0);
+    if (!all_of(Group, [Addr](VPReplicateRecipe *R) {
+          return matchAndIntersectFlags(Addr, R->getOperand(0));
+        }))
+      continue;
+
     // Collect common metadata from all loads in the group.
     VPIRMetadata CommonMetadata = getCommonMetadata(Group);
 
@@ -4464,13 +4454,11 @@ void VPlanTransforms::hoistPredicatedLoads(VPlan &Plan,
                   }) &&
            "all members in group must agree on IsSingleScalar");
 
-    intersectAddressFlags(EarliestLoad->getOperand(0), Group, /*AddrIdx=*/0);
-
     // Create an unpredicated version of the earliest load with common
     // metadata.
     auto *UnpredicatedLoad = new VPReplicateRecipe(
-        LoadWithMinAlign->getUnderlyingInstr(), {EarliestLoad->getOperand(0)},
-        IsSingleScalar, /*Mask=*/nullptr, *EarliestLoad, CommonMetadata);
+        LoadWithMinAlign->getUnderlyingInstr(), {Addr}, IsSingleScalar,
+        /*Mask=*/nullptr, *EarliestLoad, CommonMetadata);
 
     UnpredicatedLoad->insertBefore(EarliestLoad);
 
@@ -4513,6 +4501,13 @@ void VPlanTransforms::sinkPredicatedStores(VPlan &Plan,
     // store.
     VPReplicateRecipe *LastStore = Group.back();
 
+    // The address of LastStore will be used for the lanes of all stores.
+    VPValue *Addr = LastStore->getOperand(1);
+    if (!all_of(Group, [Addr](VPReplicateRecipe *R) {
+          return matchAndIntersectFlags(Addr, R->getOperand(1));
+        }))
+      continue;
+
     // Collect common alias metadata from all stores in the group.
     VPIRMetadata CommonMetadata = getCommonMetadata(Group);
 
@@ -4535,13 +4530,10 @@ void VPlanTransforms::sinkPredicatedStores(VPlan &Plan,
     // Find the store with minimum alignment to use.
     auto *StoreWithMinAlign = findRecipeWithMinAlign<StoreInst>(Group);
 
-    intersectAddressFlags(LastStore->getOperand(1), Group, /*AddrIdx=*/1);
-
     // Create unconditional store with selected value and common metadata.
     auto *UnpredicatedStore = new VPReplicateRecipe(
-        StoreWithMinAlign->getUnderlyingInstr(),
-        {SelectedValue, LastStore->getOperand(1)}, IsSingleScalar,
-        /*Mask=*/nullptr, *LastStore, CommonMetadata);
+        StoreWithMinAlign->getUnderlyingInstr(), {SelectedValue, Addr},
+        IsSingleScalar, /*Mask=*/nullptr, *LastStore, CommonMetadata);
     UnpredicatedStore->insertBefore(LastStore);
 
     // Remove all predicated stores from the group.
