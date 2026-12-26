@@ -6,10 +6,12 @@
 ; The udiv is only executed when %c is true. The runtime checks are executed
 ; unconditionally, so they must not divide by zero or poison.
 
-define void @scev_check_predicated_udiv(ptr noalias %src, ptr noalias %dst, i32 %a, i32 %b, i64 %n) {
+define void @scev_check_predicated_udiv(ptr %src, ptr %dst, i32 %a, i32 %b, i64 %n) {
 ; DEFAULT-LABEL: define void @scev_check_predicated_udiv(
-; DEFAULT-SAME: ptr noalias [[SRC:%.*]], ptr noalias [[DST:%.*]], i32 [[A:%.*]], i32 [[B:%.*]], i64 [[N:%.*]]) {
+; DEFAULT-SAME: ptr [[SRC:%.*]], ptr [[DST:%.*]], i32 [[A:%.*]], i32 [[B:%.*]], i64 [[N:%.*]]) {
 ; DEFAULT-NEXT:  [[ENTRY:.*:]]
+; DEFAULT-NEXT:    [[SRC4:%.*]] = ptrtoaddr ptr [[SRC]] to i64
+; DEFAULT-NEXT:    [[DST3:%.*]] = ptrtoaddr ptr [[DST]] to i64
 ; DEFAULT-NEXT:    [[MIN_ITERS_CHECK:%.*]] = icmp ult i64 [[N]], 4
 ; DEFAULT-NEXT:    br i1 [[MIN_ITERS_CHECK]], [[SCALAR_PH:label %.*]], label %[[VECTOR_SCEVCHECK:.*]]
 ; DEFAULT:       [[VECTOR_SCEVCHECK]]:
@@ -24,10 +26,24 @@ define void @scev_check_predicated_udiv(ptr noalias %src, ptr noalias %dst, i32 
 ; DEFAULT-NEXT:    [[TMP6:%.*]] = or i1 [[TMP4]], [[TMP5]]
 ; DEFAULT-NEXT:    br i1 [[TMP6]], [[SCALAR_PH]], label %[[VECTOR_PH:.*]]
 ; DEFAULT:       [[VECTOR_PH]]:
+; DEFAULT-NEXT:    [[TMP9:%.*]] = zext i32 [[A]] to i64
+; DEFAULT-NEXT:    [[TMP10:%.*]] = zext i32 [[B]] to i64
+; DEFAULT-NEXT:    [[TMP11:%.*]] = freeze i64 [[TMP10]]
+; DEFAULT-NEXT:    [[TMP12:%.*]] = call i64 @llvm.umax.i64(i64 [[TMP11]], i64 1)
+; DEFAULT-NEXT:    [[TMP13:%.*]] = udiv i64 [[TMP9]], [[TMP12]]
+; DEFAULT-NEXT:    [[TMP14:%.*]] = shl nuw nsw i64 [[TMP13]], 3
+; DEFAULT-NEXT:    [[TMP15:%.*]] = add i64 [[DST3]], [[TMP14]]
+; DEFAULT-NEXT:    [[TMP16:%.*]] = sub i64 [[TMP15]], [[SRC4]]
+; DEFAULT-NEXT:    [[TMP17:%.*]] = sub i64 [[TMP16]], 1
+; DEFAULT-NEXT:    [[DIFF_CHECK:%.*]] = icmp ult i64 [[TMP17]], 31
+; DEFAULT-NEXT:    br i1 [[DIFF_CHECK]], [[SCALAR_PH]], label %[[VECTOR_PH1:.*]]
+; DEFAULT:       [[VECTOR_PH1]]:
 ;
 ; ALIAS-LABEL: define void @scev_check_predicated_udiv(
-; ALIAS-SAME: ptr noalias [[SRC:%.*]], ptr noalias [[DST:%.*]], i32 [[A:%.*]], i32 [[B:%.*]], i64 [[N:%.*]]) {
+; ALIAS-SAME: ptr [[SRC:%.*]], ptr [[DST:%.*]], i32 [[A:%.*]], i32 [[B:%.*]], i64 [[N:%.*]]) {
 ; ALIAS-NEXT:  [[ENTRY:.*:]]
+; ALIAS-NEXT:    [[DST2:%.*]] = ptrtoaddr ptr [[DST]] to i64
+; ALIAS-NEXT:    [[SRC1:%.*]] = ptrtoaddr ptr [[SRC]] to i64
 ; ALIAS-NEXT:    br label %[[VECTOR_SCEVCHECK:.*]]
 ; ALIAS:       [[VECTOR_SCEVCHECK]]:
 ; ALIAS-NEXT:    [[TMP0:%.*]] = add i64 [[N]], -1
@@ -41,6 +57,22 @@ define void @scev_check_predicated_udiv(ptr noalias %src, ptr noalias %dst, i32 
 ; ALIAS-NEXT:    [[TMP6:%.*]] = or i1 [[TMP4]], [[TMP5]]
 ; ALIAS-NEXT:    br i1 [[TMP6]], [[SCALAR_PH:label %.*]], label %[[VECTOR_PH:.*]]
 ; ALIAS:       [[VECTOR_PH]]:
+; ALIAS-NEXT:    [[TMP9:%.*]] = zext i32 [[A]] to i64
+; ALIAS-NEXT:    [[TMP10:%.*]] = zext i32 [[B]] to i64
+; ALIAS-NEXT:    [[TMP11:%.*]] = freeze i64 [[TMP10]]
+; ALIAS-NEXT:    [[TMP12:%.*]] = call i64 @llvm.umax.i64(i64 [[TMP11]], i64 1)
+; ALIAS-NEXT:    [[TMP13:%.*]] = udiv i64 [[TMP9]], [[TMP12]]
+; ALIAS-NEXT:    [[TMP14:%.*]] = shl nuw nsw i64 [[TMP13]], 3
+; ALIAS-NEXT:    [[TMP15:%.*]] = add i64 [[DST2]], [[TMP14]]
+; ALIAS-NEXT:    [[TMP16:%.*]] = call <4 x i1> @llvm.loop.dependence.war.mask.v4i1.i64(i64 [[SRC1]], i64 [[TMP15]], i64 8)
+; ALIAS-NEXT:    [[TMP17:%.*]] = zext <4 x i1> [[TMP16]] to <4 x i64>
+; ALIAS-NEXT:    [[TMP18:%.*]] = call i64 @llvm.vector.reduce.add.v4i64(<4 x i64> [[TMP17]])
+; ALIAS-NEXT:    [[VF_IS_SCALAR:%.*]] = icmp ule i64 [[TMP18]], 1
+; ALIAS-NEXT:    [[TMP19:%.*]] = sub i64 -1, [[N]]
+; ALIAS-NEXT:    [[VF_STEP_OVERFLOW:%.*]] = icmp ult i64 [[TMP19]], [[TMP18]]
+; ALIAS-NEXT:    [[TMP20:%.*]] = or i1 [[VF_IS_SCALAR]], [[VF_STEP_OVERFLOW]]
+; ALIAS-NEXT:    br i1 [[TMP20]], [[SCALAR_PH]], label %[[VECTOR_PH1:.*]]
+; ALIAS:       [[VECTOR_PH1]]:
 ;
 entry:
   br label %loop.header

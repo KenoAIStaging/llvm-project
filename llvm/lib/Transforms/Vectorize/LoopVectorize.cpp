@@ -2149,6 +2149,14 @@ bool LoopVectorizationCostModel::interleavedAccessCanBeWidened(
       return false;
   }
 
+  // The address of a group is only computed for the first lane, which may be
+  // inactive.
+  if (any_of(Group->members(), [this](Instruction *Member) {
+        return Legal->dependsOnPredicatedInst(
+            getLoadStorePointerOperand(Member));
+      }))
+    return false;
+
   // Check if masking is required.
   // A Group may need masking for one of two reasons: it resides in a block that
   // needs predication, or it was decided to use masking to deal with gaps
@@ -5714,6 +5722,10 @@ DenseMap<const SCEV *, Value *> LoopVectorizationPlanner::executePlan(
 
 bool VPRecipeBuilder::isPredicatedInst(Instruction *I) const {
   return CM.isPredicatedInst(I);
+}
+
+bool VPRecipeBuilder::dependsOnPredicatedInst(Value *V) const {
+  return Legal->dependsOnPredicatedInst(V);
 }
 
 bool VPRecipeBuilder::prefersVectorizedAddressing() const {

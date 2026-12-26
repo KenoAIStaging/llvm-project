@@ -53,6 +53,10 @@ public:
   /// FIXME: Fully migrate logic to determine if mask is needed to VPlan.
   bool isPredicatedInst(Instruction *I) const;
 
+  /// Returns true if \p V is only correct for active lanes, see
+  /// LoopVectorizationLegality::dependsOnPredicatedInst.
+  bool dependsOnPredicatedInst(Value *V) const;
+
   /// Returns true if the target prefers vectorized addressing.
   bool prefersVectorizedAddressing() const;
 

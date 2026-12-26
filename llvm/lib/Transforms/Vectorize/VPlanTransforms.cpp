@@ -6304,6 +6304,12 @@ void VPlanTransforms::makeMemOpWideningDecisions(VPlan &Plan, VFRange &Range,
           return false;
         bool Reverse = Stride == -1;
 
+        // The address is only computed for the first lane, which may be
+        // inactive.
+        if (RecipeBuilder.dependsOnPredicatedInst(
+                getLoadStorePointerOperand(I)))
+          return false;
+
         // Masked accesses can only be widened with target masked load/store
         // support.
         // TODO: Determine if a load/store needs predication directly in VPlan.
