@@ -2783,7 +2783,8 @@ void LoopVectorizationCostModel::collectLoopUniforms(ElementCount VF) {
     if (isa<StoreInst>(I) && I->getOperand(0) == Ptr)
       return false;
     return getLoadStorePointerOperand(I) == Ptr &&
-           (IsUniformDecision(I, VF) || Legal->isInvariant(Ptr));
+           (IsUniformDecision(I, VF) ||
+            Legal->isUniform(Ptr, /*VF=*/std::nullopt));
   };
 
   // Holds a list of values which are known to have at least one uniform use.

@@ -461,6 +461,31 @@ int LoopVectorizationLegality::isConsecutivePtr(Type *AccessTy,
   return 0;
 }
 
+bool LoopVectorizationLegality::dependsOnPredicatedInst(Value *V) const {
+  SmallSetVector<Value *, 8> Worklist;
+  Worklist.insert(V);
+  for (unsigned Idx = 0; Idx != Worklist.size(); ++Idx) {
+    // If any lane is active in a block that executes in every iteration, the
+    // first lane is. This includes tail-folding and leaving via an early exit.
+    auto *I = dyn_cast<Instruction>(Worklist[Idx]);
+    if (!I || !TheLoop->contains(I) ||
+        !LoopAccessInfo::blockNeedsPredication(I->getParent(), TheLoop, DT))
+      continue;
+    if (auto *Phi = dyn_cast<PHINode>(I)) {
+      // An inactive lane can get any of the incoming values.
+      ScalarEvolution *SE = PSE.getSE();
+      if (!SE->isSCEVable(Phi->getType()) ||
+          !all_equal(map_range(Phi->incoming_values(),
+                               [SE](Value *Inc) { return SE->getSCEV(Inc); })))
+        return true;
+    } else if (!isSafeToSpeculativelyExecute(I)) {
+      return true;
+    }
+    Worklist.insert_range(I->operands());
+  }
+  return false;
+}
+
 bool LoopVectorizationLegality::isInvariant(Value *V) const {
   return LAI->isInvariant(V);
 }
@@ -559,12 +584,14 @@ public:
 
 bool LoopVectorizationLegality::isUniform(
     Value *V, std::optional<ElementCount> VF) const {
+  if (VF && VF->isScalar())
+    return true;
+  if (dependsOnPredicatedInst(V))
+    return false;
   if (isInvariant(V))
     return true;
   if (!VF || VF->isScalable())
     return false;
-  if (VF->isScalar())
-    return true;
 
   // Since we rely on SCEV for uniformity, if the type is not SCEVable, it is
   // never considered uniform.
