@@ -65,11 +65,15 @@ void LoopVersioning::versionLoop(
   BasicBlock *RuntimeCheckBB = VersionedLoop->getLoopPreheader();
   const auto &RtPtrChecking = *LAI.getRuntimePointerChecking();
 
-  SCEVExpander Exp2(*RtPtrChecking.getSE(), "induction");
+  // The checks run unconditionally before the loop, but they may contain
+  // divisions that the loop only executes under a condition.
+  SCEVExpander Exp2(*RtPtrChecking.getSE(), "induction", /*PreserveLCSSA=*/true,
+                    /*SafeDivisorMode=*/true);
   MemRuntimeCheck = addRuntimeChecks(RuntimeCheckBB->getTerminator(),
                                      VersionedLoop, AliasChecks, Exp2);
 
-  SCEVExpander Exp(*SE, "scev.check");
+  SCEVExpander Exp(*SE, "scev.check", /*PreserveLCSSA=*/true,
+                   /*SafeDivisorMode=*/true);
   SCEVRuntimeCheck =
       Exp.expandCodeForPredicate(&Preds, RuntimeCheckBB->getTerminator());
 
