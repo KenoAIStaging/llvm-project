@@ -570,3 +570,127 @@ for.inc:
 for.end:
   ret void
 }
+
+; The address of the interleaved access is only computed for the first lane, so it
+; must not depend on a division that is not executed if that lane is inactive.
+define void @masked_group_address_depends_on_div(ptr noalias %dst, ptr noalias %cond, ptr noalias %src, i64 %x, i64 %y, i64 %n) #0 {
+; SCALAR_TAIL_FOLDING-LABEL: define void @masked_group_address_depends_on_div
+; SCALAR_TAIL_FOLDING-SAME: (ptr noalias [[DST:%.*]], ptr noalias [[COND:%.*]], ptr noalias [[SRC:%.*]], i64 [[X:%.*]], i64 [[Y:%.*]], i64 [[N:%.*]]) #[[ATTR0:[0-9]+]] {
+; SCALAR_TAIL_FOLDING-NEXT:  entry:
+; SCALAR_TAIL_FOLDING-NEXT:    [[TMP0:%.*]] = call i64 @llvm.vscale.i64()
+; SCALAR_TAIL_FOLDING-NEXT:    [[TMP1:%.*]] = shl nuw i64 [[TMP0]], 4
+; SCALAR_TAIL_FOLDING-NEXT:    [[MIN_ITERS_CHECK:%.*]] = icmp ult i64 [[N]], [[TMP1]]
+; SCALAR_TAIL_FOLDING-NEXT:    br i1 [[MIN_ITERS_CHECK]], label [[SCALAR_PH:%.*]], label [[VECTOR_PH:%.*]]
+; SCALAR_TAIL_FOLDING:       vector.ph:
+; SCALAR_TAIL_FOLDING-NEXT:    [[TMP2:%.*]] = shl nuw i64 [[TMP0]], 4
+; SCALAR_TAIL_FOLDING-NEXT:    [[N_MOD_VF:%.*]] = urem i64 [[N]], [[TMP2]]
+; SCALAR_TAIL_FOLDING-NEXT:    [[N_VEC:%.*]] = sub i64 [[N]], [[N_MOD_VF]]
+; SCALAR_TAIL_FOLDING-NEXT:    [[BROADCAST_SPLATINSERT:%.*]] = insertelement <vscale x 16 x i64> poison, i64 [[X]], i64 0
+; SCALAR_TAIL_FOLDING-NEXT:    [[BROADCAST_SPLAT:%.*]] = shufflevector <vscale x 16 x i64> [[BROADCAST_SPLATINSERT]], <vscale x 16 x i64> poison, <vscale x 16 x i32> zeroinitializer
+; SCALAR_TAIL_FOLDING-NEXT:    [[BROADCAST_SPLATINSERT1:%.*]] = insertelement <vscale x 16 x i64> poison, i64 [[Y]], i64 0
+; SCALAR_TAIL_FOLDING-NEXT:    [[BROADCAST_SPLAT2:%.*]] = shufflevector <vscale x 16 x i64> [[BROADCAST_SPLATINSERT1]], <vscale x 16 x i64> poison, <vscale x 16 x i32> zeroinitializer
+; SCALAR_TAIL_FOLDING-NEXT:    [[TMP3:%.*]] = call <vscale x 16 x i64> @llvm.stepvector.nxv16i64()
+; SCALAR_TAIL_FOLDING-NEXT:    [[BROADCAST_SPLATINSERT3:%.*]] = insertelement <vscale x 16 x i64> poison, i64 [[TMP2]], i64 0
+; SCALAR_TAIL_FOLDING-NEXT:    [[BROADCAST_SPLAT4:%.*]] = shufflevector <vscale x 16 x i64> [[BROADCAST_SPLATINSERT3]], <vscale x 16 x i64> poison, <vscale x 16 x i32> zeroinitializer
+; SCALAR_TAIL_FOLDING-NEXT:    br label [[VECTOR_BODY:%.*]]
+; SCALAR_TAIL_FOLDING:       vector.body:
+; SCALAR_TAIL_FOLDING-NEXT:    [[INDEX:%.*]] = phi i64 [ 0, [[VECTOR_PH]] ], [ [[INDEX_NEXT:%.*]], [[VECTOR_BODY]] ]
+; SCALAR_TAIL_FOLDING-NEXT:    [[VEC_IND:%.*]] = phi <vscale x 16 x i64> [ [[TMP3]], [[VECTOR_PH]] ], [ [[VEC_IND_NEXT:%.*]], [[VECTOR_BODY]] ]
+; SCALAR_TAIL_FOLDING-NEXT:    [[TMP4:%.*]] = getelementptr inbounds i32, ptr [[COND]], i64 [[INDEX]]
+; SCALAR_TAIL_FOLDING-NEXT:    [[WIDE_LOAD:%.*]] = load <vscale x 16 x i32>, ptr [[TMP4]], align 4
+; SCALAR_TAIL_FOLDING-NEXT:    [[TMP5:%.*]] = icmp sgt <vscale x 16 x i32> [[WIDE_LOAD]], zeroinitializer
+; SCALAR_TAIL_FOLDING-NEXT:    [[TMP6:%.*]] = call <vscale x 16 x i64> @llvm.masked.udiv.nxv16i64(<vscale x 16 x i64> [[BROADCAST_SPLAT]], <vscale x 16 x i64> [[BROADCAST_SPLAT2]], <vscale x 16 x i1> [[TMP5]])
+; SCALAR_TAIL_FOLDING-NEXT:    [[TMP7:%.*]] = shl nuw nsw <vscale x 16 x i64> [[VEC_IND]], splat (i64 1)
+; SCALAR_TAIL_FOLDING-NEXT:    [[TMP8:%.*]] = add <vscale x 16 x i64> [[TMP7]], [[TMP6]]
+; SCALAR_TAIL_FOLDING-NEXT:    [[WIDE_GEP:%.*]] = getelementptr inbounds i32, ptr [[SRC]], <vscale x 16 x i64> [[TMP8]]
+; SCALAR_TAIL_FOLDING-NEXT:    [[WIDE_MASKED_GATHER:%.*]] = call <vscale x 16 x i32> @llvm.masked.gather.nxv16i32.nxv16p0(<vscale x 16 x ptr> align 4 [[WIDE_GEP]], <vscale x 16 x i1> [[TMP5]], <vscale x 16 x i32> poison)
+; SCALAR_TAIL_FOLDING-NEXT:    [[WIDE_GEP5:%.*]] = getelementptr inbounds i8, <vscale x 16 x ptr> [[WIDE_GEP]], i64 4
+; SCALAR_TAIL_FOLDING-NEXT:    [[WIDE_MASKED_GATHER6:%.*]] = call <vscale x 16 x i32> @llvm.masked.gather.nxv16i32.nxv16p0(<vscale x 16 x ptr> align 4 [[WIDE_GEP5]], <vscale x 16 x i1> [[TMP5]], <vscale x 16 x i32> poison)
+; SCALAR_TAIL_FOLDING-NEXT:    [[TMP9:%.*]] = add <vscale x 16 x i32> [[WIDE_MASKED_GATHER]], [[WIDE_MASKED_GATHER6]]
+; SCALAR_TAIL_FOLDING-NEXT:    [[TMP10:%.*]] = getelementptr i32, ptr [[DST]], i64 [[INDEX]]
+; SCALAR_TAIL_FOLDING-NEXT:    call void @llvm.masked.store.nxv16i32.p0(<vscale x 16 x i32> [[TMP9]], ptr align 4 [[TMP10]], <vscale x 16 x i1> [[TMP5]])
+; SCALAR_TAIL_FOLDING-NEXT:    [[INDEX_NEXT]] = add nuw i64 [[INDEX]], [[TMP2]]
+; SCALAR_TAIL_FOLDING-NEXT:    [[VEC_IND_NEXT]] = add nuw nsw <vscale x 16 x i64> [[VEC_IND]], [[BROADCAST_SPLAT4]]
+; SCALAR_TAIL_FOLDING-NEXT:    [[TMP11:%.*]] = icmp eq i64 [[INDEX_NEXT]], [[N_VEC]]
+; SCALAR_TAIL_FOLDING-NEXT:    br i1 [[TMP11]], label [[MIDDLE_BLOCK:%.*]], label [[VECTOR_BODY]], !llvm.loop [[LOOP0:![0-9]+]]
+; SCALAR_TAIL_FOLDING:       middle.block:
+; SCALAR_TAIL_FOLDING-NEXT:    [[CMP_N:%.*]] = icmp eq i64 [[N]], [[N_VEC]]
+; SCALAR_TAIL_FOLDING-NEXT:    br i1 [[CMP_N]], label [[EXIT:%.*]], label [[SCALAR_PH]]
+; SCALAR_TAIL_FOLDING:       scalar.ph:
+;
+; PREDICATED_TAIL_FOLDING-LABEL: define void @masked_group_address_depends_on_div
+; PREDICATED_TAIL_FOLDING-SAME: (ptr noalias [[DST:%.*]], ptr noalias [[COND:%.*]], ptr noalias [[SRC:%.*]], i64 [[X:%.*]], i64 [[Y:%.*]], i64 [[N:%.*]]) #[[ATTR0:[0-9]+]] {
+; PREDICATED_TAIL_FOLDING-NEXT:  entry:
+; PREDICATED_TAIL_FOLDING-NEXT:    br label [[VECTOR_PH:%.*]]
+; PREDICATED_TAIL_FOLDING:       vector.ph:
+; PREDICATED_TAIL_FOLDING-NEXT:    [[TMP0:%.*]] = call i64 @llvm.vscale.i64()
+; PREDICATED_TAIL_FOLDING-NEXT:    [[TMP1:%.*]] = shl nuw i64 [[TMP0]], 4
+; PREDICATED_TAIL_FOLDING-NEXT:    [[ACTIVE_LANE_MASK_ENTRY:%.*]] = call <vscale x 16 x i1> @llvm.get.active.lane.mask.nxv16i1.i64(i64 0, i64 [[N]])
+; PREDICATED_TAIL_FOLDING-NEXT:    [[BROADCAST_SPLATINSERT:%.*]] = insertelement <vscale x 16 x i64> poison, i64 [[X]], i64 0
+; PREDICATED_TAIL_FOLDING-NEXT:    [[BROADCAST_SPLAT:%.*]] = shufflevector <vscale x 16 x i64> [[BROADCAST_SPLATINSERT]], <vscale x 16 x i64> poison, <vscale x 16 x i32> zeroinitializer
+; PREDICATED_TAIL_FOLDING-NEXT:    [[BROADCAST_SPLATINSERT1:%.*]] = insertelement <vscale x 16 x i64> poison, i64 [[Y]], i64 0
+; PREDICATED_TAIL_FOLDING-NEXT:    [[BROADCAST_SPLAT2:%.*]] = shufflevector <vscale x 16 x i64> [[BROADCAST_SPLATINSERT1]], <vscale x 16 x i64> poison, <vscale x 16 x i32> zeroinitializer
+; PREDICATED_TAIL_FOLDING-NEXT:    [[TMP2:%.*]] = call <vscale x 16 x i64> @llvm.stepvector.nxv16i64()
+; PREDICATED_TAIL_FOLDING-NEXT:    [[BROADCAST_SPLATINSERT3:%.*]] = insertelement <vscale x 16 x i64> poison, i64 [[TMP1]], i64 0
+; PREDICATED_TAIL_FOLDING-NEXT:    [[BROADCAST_SPLAT4:%.*]] = shufflevector <vscale x 16 x i64> [[BROADCAST_SPLATINSERT3]], <vscale x 16 x i64> poison, <vscale x 16 x i32> zeroinitializer
+; PREDICATED_TAIL_FOLDING-NEXT:    br label [[VECTOR_BODY:%.*]]
+; PREDICATED_TAIL_FOLDING:       vector.body:
+; PREDICATED_TAIL_FOLDING-NEXT:    [[INDEX:%.*]] = phi i64 [ 0, [[VECTOR_PH]] ], [ [[INDEX_NEXT:%.*]], [[VECTOR_BODY]] ]
+; PREDICATED_TAIL_FOLDING-NEXT:    [[ACTIVE_LANE_MASK:%.*]] = phi <vscale x 16 x i1> [ [[ACTIVE_LANE_MASK_ENTRY]], [[VECTOR_PH]] ], [ [[ACTIVE_LANE_MASK_NEXT:%.*]], [[VECTOR_BODY]] ]
+; PREDICATED_TAIL_FOLDING-NEXT:    [[VEC_IND:%.*]] = phi <vscale x 16 x i64> [ [[TMP2]], [[VECTOR_PH]] ], [ [[VEC_IND_NEXT:%.*]], [[VECTOR_BODY]] ]
+; PREDICATED_TAIL_FOLDING-NEXT:    [[TMP3:%.*]] = getelementptr inbounds i32, ptr [[COND]], i64 [[INDEX]]
+; PREDICATED_TAIL_FOLDING-NEXT:    [[WIDE_MASKED_LOAD:%.*]] = call <vscale x 16 x i32> @llvm.masked.load.nxv16i32.p0(ptr align 4 [[TMP3]], <vscale x 16 x i1> [[ACTIVE_LANE_MASK]], <vscale x 16 x i32> poison)
+; PREDICATED_TAIL_FOLDING-NEXT:    [[TMP4:%.*]] = icmp sgt <vscale x 16 x i32> [[WIDE_MASKED_LOAD]], zeroinitializer
+; PREDICATED_TAIL_FOLDING-NEXT:    [[TMP5:%.*]] = select <vscale x 16 x i1> [[ACTIVE_LANE_MASK]], <vscale x 16 x i1> [[TMP4]], <vscale x 16 x i1> zeroinitializer
+; PREDICATED_TAIL_FOLDING-NEXT:    [[TMP6:%.*]] = call <vscale x 16 x i64> @llvm.masked.udiv.nxv16i64(<vscale x 16 x i64> [[BROADCAST_SPLAT]], <vscale x 16 x i64> [[BROADCAST_SPLAT2]], <vscale x 16 x i1> [[TMP5]])
+; PREDICATED_TAIL_FOLDING-NEXT:    [[TMP7:%.*]] = shl nuw nsw <vscale x 16 x i64> [[VEC_IND]], splat (i64 1)
+; PREDICATED_TAIL_FOLDING-NEXT:    [[TMP8:%.*]] = add <vscale x 16 x i64> [[TMP7]], [[TMP6]]
+; PREDICATED_TAIL_FOLDING-NEXT:    [[WIDE_GEP:%.*]] = getelementptr inbounds i32, ptr [[SRC]], <vscale x 16 x i64> [[TMP8]]
+; PREDICATED_TAIL_FOLDING-NEXT:    [[WIDE_MASKED_GATHER:%.*]] = call <vscale x 16 x i32> @llvm.masked.gather.nxv16i32.nxv16p0(<vscale x 16 x ptr> align 4 [[WIDE_GEP]], <vscale x 16 x i1> [[TMP5]], <vscale x 16 x i32> poison)
+; PREDICATED_TAIL_FOLDING-NEXT:    [[WIDE_GEP5:%.*]] = getelementptr inbounds i8, <vscale x 16 x ptr> [[WIDE_GEP]], i64 4
+; PREDICATED_TAIL_FOLDING-NEXT:    [[WIDE_MASKED_GATHER6:%.*]] = call <vscale x 16 x i32> @llvm.masked.gather.nxv16i32.nxv16p0(<vscale x 16 x ptr> align 4 [[WIDE_GEP5]], <vscale x 16 x i1> [[TMP5]], <vscale x 16 x i32> poison)
+; PREDICATED_TAIL_FOLDING-NEXT:    [[TMP9:%.*]] = add <vscale x 16 x i32> [[WIDE_MASKED_GATHER]], [[WIDE_MASKED_GATHER6]]
+; PREDICATED_TAIL_FOLDING-NEXT:    [[TMP10:%.*]] = getelementptr i32, ptr [[DST]], i64 [[INDEX]]
+; PREDICATED_TAIL_FOLDING-NEXT:    call void @llvm.masked.store.nxv16i32.p0(<vscale x 16 x i32> [[TMP9]], ptr align 4 [[TMP10]], <vscale x 16 x i1> [[TMP5]])
+; PREDICATED_TAIL_FOLDING-NEXT:    [[INDEX_NEXT]] = add i64 [[INDEX]], [[TMP1]]
+; PREDICATED_TAIL_FOLDING-NEXT:    [[ACTIVE_LANE_MASK_NEXT]] = call <vscale x 16 x i1> @llvm.get.active.lane.mask.nxv16i1.i64(i64 [[INDEX_NEXT]], i64 [[N]])
+; PREDICATED_TAIL_FOLDING-NEXT:    [[TMP11:%.*]] = extractelement <vscale x 16 x i1> [[ACTIVE_LANE_MASK_NEXT]], i64 0
+; PREDICATED_TAIL_FOLDING-NEXT:    [[TMP12:%.*]] = xor i1 [[TMP11]], true
+; PREDICATED_TAIL_FOLDING-NEXT:    [[VEC_IND_NEXT]] = add nuw nsw <vscale x 16 x i64> [[VEC_IND]], [[BROADCAST_SPLAT4]]
+; PREDICATED_TAIL_FOLDING-NEXT:    br i1 [[TMP12]], label [[MIDDLE_BLOCK:%.*]], label [[VECTOR_BODY]], !llvm.loop [[LOOP0:![0-9]+]]
+; PREDICATED_TAIL_FOLDING:       middle.block:
+; PREDICATED_TAIL_FOLDING-NEXT:    br label [[EXIT:%.*]]
+; PREDICATED_TAIL_FOLDING:       exit:
+; PREDICATED_TAIL_FOLDING-NEXT:    ret void
+;
+entry:
+  br label %loop
+
+loop:
+  %iv = phi i64 [ 0, %entry ], [ %iv.next, %latch ]
+  %gep.cond = getelementptr inbounds i32, ptr %cond, i64 %iv
+  %l.cond = load i32, ptr %gep.cond, align 4
+  %c = icmp sgt i32 %l.cond, 0
+  br i1 %c, label %then, label %latch
+
+then:
+  %div = udiv i64 %x, %y
+  %iv.2 = shl nuw nsw i64 %iv, 1
+  %idx = add i64 %iv.2, %div
+  %gep.0 = getelementptr inbounds i32, ptr %src, i64 %idx
+  %l.0 = load i32, ptr %gep.0, align 4
+  %gep.1 = getelementptr inbounds i8, ptr %gep.0, i64 4
+  %l.1 = load i32, ptr %gep.1, align 4
+  %add = add i32 %l.0, %l.1
+  %gep.dst = getelementptr inbounds i32, ptr %dst, i64 %iv
+  store i32 %add, ptr %gep.dst, align 4
+  br label %latch
+
+latch:
+  %iv.next = add nuw nsw i64 %iv, 1
+  %ec = icmp eq i64 %iv.next, %n
+  br i1 %ec, label %exit, label %loop
+
+exit:
+  ret void
+}

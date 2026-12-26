@@ -444,6 +444,11 @@ void LoopVectorizationLegality::collectUnitStridePredicates() const {
 
 int LoopVectorizationLegality::isConsecutivePtr(Type *AccessTy,
                                                 Value *Ptr) const {
+  // The address of a consecutive access is only computed for the first lane,
+  // which may be inactive.
+  if (dependsOnPredicatedInst(Ptr))
+    return 0;
+
   // FIXME: Currently, the set of symbolic strides is sometimes queried before
   // it's collected.  This happens from canVectorizeWithIfConvert, when the
   // pointer is checked to reference consecutive elements suitable for a
