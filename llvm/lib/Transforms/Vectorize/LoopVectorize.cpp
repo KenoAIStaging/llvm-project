@@ -1997,7 +1997,12 @@ bool LoopVectorizationCostModel::isPredicatedInst(Instruction *I) const {
   // the loop unconditionally, but now execute under a tail-fold mask (only)
   // having at least one active lane (the first). If the side-effects of the
   // instruction are invariant, executing it w/o (the tail-folding) mask is safe
-  // - it will cause the same side-effects as when masked.
+  // - it will cause the same side-effects as when masked. This requires that
+  // the invariant operand is also correct for inactive lanes.
+  auto IsInvariantForAllLanes = [this](Value *V) {
+    return Legal->isInvariant(V) &&
+           !Legal->dependsOnPredicatedInst(V, /*AllBlocks=*/true);
+  };
   switch(I->getOpcode()) {
   default:
     llvm_unreachable(
@@ -2010,19 +2015,19 @@ bool LoopVectorizationCostModel::isPredicatedInst(Instruction *I) const {
     return true;
   case Instruction::Load:
     // If the address is loop invariant no predication is needed.
-    return !Legal->isInvariant(getLoadStorePointerOperand(I));
+    return !IsInvariantForAllLanes(getLoadStorePointerOperand(I));
   case Instruction::Store: {
     // For stores, we need to prove both speculation safety (which follows from
     // the same argument as loads), but also must prove the value being stored
     // is correct.  The easiest form of the later is to require that all values
     // stored are the same.
-    return !(Legal->isInvariant(getLoadStorePointerOperand(I)) &&
+    return !(IsInvariantForAllLanes(getLoadStorePointerOperand(I)) &&
              TheLoop->isLoopInvariant(cast<StoreInst>(I)->getValueOperand()));
   }
   case Instruction::UDiv:
   case Instruction::URem:
     // If the divisor is loop-invariant no predication is needed.
-    return !Legal->isInvariant(I->getOperand(1));
+    return !IsInvariantForAllLanes(I->getOperand(1));
   case Instruction::SDiv:
   case Instruction::SRem:
     // Conservative for now, since masked-off lanes may be poison and could
@@ -4150,16 +4155,12 @@ void LoopVectorizationCostModel::setCostBasedWideningDecision(ElementCount VF) {
             isLegalGatherOrScatter(&I, VF) ? getGatherScatterCost(&I, VF)
                                            : InstructionCost::getInvalid();
 
-        // When folding the tail with scalable VFs, stores with an uniform
-        // address can only be scalarized to a single-scalar store, if they
-        // store an invariant value. Loads and unpredicated stores can always be
-        // scalarized to a single-scalar op.
+        // Accesses that need a mask when folding the tail, e.g. stores of a
+        // variant value, are not scalarized to a single-scalar op. Replicating
+        // them is not possible with scalable VFs.
         // FIXME: This cost is a significant under-estimate for tail folded
         // memory ops.
-        auto *SI = dyn_cast<StoreInst>(&I);
-        bool IsIllegalToScalarize =
-            SI && foldTailByMasking() && VF.isScalable() &&
-            !TheLoop->isLoopInvariant(SI->getValueOperand());
+        bool IsIllegalToScalarize = VF.isScalable() && isPredicatedInst(&I);
 
         const InstructionCost ScalarizationCost =
             IsIllegalToScalarize ? InstructionCost::getInvalid()
