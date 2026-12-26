@@ -3,12 +3,16 @@
 
 ; MaxBTC * 4 = 60 and the distance is 61 bytes, so the i32 store in iteration 0
 ; overlaps the load in iteration 15.
-; FIXME: The accesses are incorrectly reported as independent.
 define void @partial_overlap_pos_dist(ptr %a) {
 ; CHECK-LABEL: 'partial_overlap_pos_dist'
 ; CHECK-NEXT:    loop:
-; CHECK-NEXT:      Memory dependences are safe
+; CHECK-NEXT:      Report: unsafe dependent memory operations in loop. Use #pragma clang loop distribute(enable) to allow loop distribution to attempt to isolate the offending operations into a separate loop
+; CHECK-NEXT:  Backward loop carried data dependence that prevents store-to-load forwarding.
 ; CHECK-NEXT:      Dependences:
+; CHECK-NEXT:        BackwardVectorizableButPreventsForwarding:
+; CHECK-NEXT:            %l.a = load i32, ptr %gep.a, align 1 ->
+; CHECK-NEXT:            store i32 %l.a, ptr %gep.a.61, align 1
+; CHECK-EMPTY:
 ; CHECK-NEXT:      Run-time memory checks:
 ; CHECK-NEXT:      Grouped accesses:
 ; CHECK-EMPTY:
@@ -66,12 +70,16 @@ exit:
   ret void
 }
 
-; FIXME: The accesses are incorrectly reported as independent.
+; Same as @partial_overlap_pos_dist, with load and store swapped.
 define void @partial_overlap_neg_dist(ptr %a) {
 ; CHECK-LABEL: 'partial_overlap_neg_dist'
 ; CHECK-NEXT:    loop:
 ; CHECK-NEXT:      Memory dependences are safe
 ; CHECK-NEXT:      Dependences:
+; CHECK-NEXT:        Forward:
+; CHECK-NEXT:            %l.a = load i32, ptr %gep.a.61, align 1 ->
+; CHECK-NEXT:            store i32 %l.a, ptr %gep.a, align 1
+; CHECK-EMPTY:
 ; CHECK-NEXT:      Run-time memory checks:
 ; CHECK-NEXT:      Grouped accesses:
 ; CHECK-EMPTY:
@@ -123,6 +131,86 @@ loop:
   store i32 %l.a, ptr %gep.a, align 1
   %iv.next = add nuw nsw i64 %iv, 1
   %ec = icmp eq i64 %iv.next, 16
+  br i1 %ec, label %exit, label %loop
+
+exit:
+  ret void
+}
+
+; The distance is 4 * %n - 1 bytes and MaxBTC * 4 = 4 * %n - 4, so the i32 store
+; in the first iteration overlaps the load in the last iteration.
+define void @partial_overlap_symbolic_dist(ptr %a, i64 %n) {
+; CHECK-LABEL: 'partial_overlap_symbolic_dist'
+; CHECK-NEXT:    loop:
+; CHECK-NEXT:      Memory dependences are safe with run-time checks
+; CHECK-NEXT:      Dependences:
+; CHECK-NEXT:      Run-time memory checks:
+; CHECK-NEXT:      Check 0:
+; CHECK-NEXT:        Comparing group GRP0:
+; CHECK-NEXT:          %gep.a.n = getelementptr inbounds i32, ptr %a.n, i64 %iv
+; CHECK-NEXT:        Against group GRP1:
+; CHECK-NEXT:          %gep.a.1 = getelementptr inbounds i32, ptr %a.1, i64 %iv
+; CHECK-NEXT:      Grouped accesses:
+; CHECK-NEXT:        Group GRP0:
+; CHECK-NEXT:          (Low: ((4 * %n) + %a) High: ((8 * %n) + %a))
+; CHECK-NEXT:            Member: {((4 * %n) + %a),+,4}<nw><%loop>
+; CHECK-NEXT:        Group GRP1:
+; CHECK-NEXT:          (Low: (1 + %a) High: (1 + (4 * %n) + %a))
+; CHECK-NEXT:            Member: {(1 + %a),+,4}<nw><%loop>
+; CHECK-EMPTY:
+; CHECK-NEXT:      Non vectorizable stores to invariant address were not found in loop.
+; CHECK-NEXT:      SCEV assumptions:
+; CHECK-EMPTY:
+; CHECK-NEXT:      Expressions re-written:
+;
+entry:
+  %a.1 = getelementptr i8, ptr %a, i64 1
+  %a.n = getelementptr i32, ptr %a, i64 %n
+  br label %loop
+
+loop:
+  %iv = phi i64 [ 0, %entry ], [ %iv.next, %loop ]
+  %gep.a.1 = getelementptr inbounds i32, ptr %a.1, i64 %iv
+  %l.a = load i32, ptr %gep.a.1, align 1
+  %gep.a.n = getelementptr inbounds i32, ptr %a.n, i64 %iv
+  store i32 %l.a, ptr %gep.a.n, align 1
+  %iv.next = add nuw nsw i64 %iv, 1
+  %ec = icmp eq i64 %iv.next, %n
+  br i1 %ec, label %exit, label %loop
+
+exit:
+  ret void
+}
+
+; The stride is 8 bytes and the distance is 8 * %n - 4 bytes. It is less than
+; %n strides, but the i32 store in the first iteration starts at the end of the
+; load in the last iteration.
+define void @no_overlap_symbolic_dist_less_than_tripcount_strides(ptr %a, i64 %n) {
+; CHECK-LABEL: 'no_overlap_symbolic_dist_less_than_tripcount_strides'
+; CHECK-NEXT:    loop:
+; CHECK-NEXT:      Memory dependences are safe
+; CHECK-NEXT:      Dependences:
+; CHECK-NEXT:      Run-time memory checks:
+; CHECK-NEXT:      Grouped accesses:
+; CHECK-EMPTY:
+; CHECK-NEXT:      Non vectorizable stores to invariant address were not found in loop.
+; CHECK-NEXT:      SCEV assumptions:
+; CHECK-EMPTY:
+; CHECK-NEXT:      Expressions re-written:
+;
+entry:
+  %a.4 = getelementptr i8, ptr %a, i64 4
+  %a.n = getelementptr i64, ptr %a, i64 %n
+  br label %loop
+
+loop:
+  %iv = phi i64 [ 0, %entry ], [ %iv.next, %loop ]
+  %gep.a.4 = getelementptr inbounds i64, ptr %a.4, i64 %iv
+  %l.a = load i32, ptr %gep.a.4, align 4
+  %gep.a.n = getelementptr inbounds i64, ptr %a.n, i64 %iv
+  store i32 %l.a, ptr %gep.a.n, align 4
+  %iv.next = add nuw nsw i64 %iv, 1
+  %ec = icmp eq i64 %iv.next, %n
   br i1 %ec, label %exit, label %loop
 
 exit:
