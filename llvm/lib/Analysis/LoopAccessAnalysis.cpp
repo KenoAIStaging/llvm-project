@@ -3107,19 +3107,21 @@ void MemoryDepChecker::mergeInStatus(VectorizationSafetyStatus S) {
 /// strides in the same direction whose absolute value of the maximum stride is
 /// given in \p MaxStride, in a loop whose maximum backedge taken count is \p
 /// MaxBTC, check if it is possible to prove statically that the dependence
-/// distance is larger than the range that the accesses will travel through the
-/// execution of the loop. If so, return true; false otherwise. This is useful
-/// for example in loops such as the following (PR31098):
+/// distance is larger than the range that the accesses, each \p TypeByteSize
+/// bytes wide, will travel through the execution of the loop. If so, return
+/// true; false otherwise. This is useful for example in loops such as the
+/// following (PR31098):
 ///
 ///     for (i = 0; i < D; ++i) {
 ///                = out[i];
 ///       out[i+D] =
 ///     }
 static bool isSafeDependenceDistance(ScalarEvolution &SE, const SCEV &MaxBTC,
-                                     const SCEV &Dist, uint64_t MaxStride) {
+                                     const SCEV &Dist, uint64_t MaxStride,
+                                     uint64_t TypeByteSize) {
 
   // If we can prove that
-  //      (**) |Dist| > MaxBTC * Step
+  //      (**) |Dist| >= MaxBTC * Step + TypeByteSize
   // where Step is the absolute stride of the memory accesses in bytes,
   // then there is no dependence.
   //
@@ -3127,7 +3129,10 @@ static bool isSafeDependenceDistance(ScalarEvolution &SE, const SCEV &MaxBTC,
   // We basically want to check if the absolute distance (|Dist/Step|)
   // is >= the loop iteration count (or > MaxBTC).
   // This is equivalent to the Strong SIV Test (Practical Dependence Testing,
-  // Section 4.2.1); Note, that for vectorization it is sufficient to prove
+  // Section 4.2.1) if Dist is a multiple of Step. If it is not, accesses that
+  // start less than TypeByteSize bytes apart partially overlap, so
+  // |Dist| > MaxBTC * Step is not sufficient.
+  // Note, that for vectorization it is sufficient to prove
   // that the dependence distance is >= VF; This is checked elsewhere.
   // But in some cases we can prune dependence distances early, and
   // even before selecting the VF, and without a runtime test, by comparing
@@ -3146,17 +3151,17 @@ static bool isSafeDependenceDistance(ScalarEvolution &SE, const SCEV &MaxBTC,
   const SCEV *CastedProduct =
       SE.getMulExpr(SE.getNoopOrZeroExtend(&MaxBTC, WideTy), Step);
 
-  // Is  Dist - (MaxBTC * Step) > 0 ?
+  // Is  Dist - (MaxBTC * Step) >= TypeByteSize ?
   // (If so, then we have proven (**) because |Dist| >= Dist)
   const SCEV *Minus = SE.getMinusSCEV(CastedDist, CastedProduct);
-  if (SE.isKnownPositive(Minus))
+  if (SE.getSignedRangeMin(Minus).sge(TypeByteSize))
     return true;
 
-  // Second try: Is  -Dist - (MaxBTC * Step) > 0 ?
+  // Second try: Is  -Dist - (MaxBTC * Step) >= TypeByteSize ?
   // (If so, then we have proven (**) because |Dist| >= -1*Dist)
   const SCEV *NegDist = SE.getNegativeSCEV(CastedDist);
   Minus = SE.getMinusSCEV(NegDist, CastedProduct);
-  return SE.isKnownPositive(Minus);
+  return SE.getSignedRangeMin(Minus).sge(TypeByteSize);
 }
 
 /// Check the dependence for two accesses with the same stride \p Stride.
@@ -3390,14 +3395,13 @@ MemoryDepChecker::isDependent(const MemAccessInfo &A, unsigned AIdx,
   ScalarEvolution &SE = *PSE.getSE();
   auto &DL = InnermostLoop->getHeader()->getDataLayout();
 
-  // If the distance between the acecsses is larger than their maximum absolute
-  // stride multiplied by the symbolic maximum backedge taken count (which is an
-  // upper bound of the number of iterations), the accesses are independet, i.e.
-  // they are far enough appart that accesses won't access the same location
-  // across all loop ierations.
+  // If the distance between the accesses is at least their maximum absolute
+  // stride multiplied by the symbolic maximum backedge taken count, plus the
+  // access size, the accesses are independent, i.e. they are far enough apart
+  // that they won't overlap across all loop iterations.
   if (HasSameSize &&
       isSafeDependenceDistance(SE, *(PSE.getSymbolicMaxBackedgeTakenCount()),
-                               *Dist, MaxStride))
+                               *Dist, MaxStride, TypeByteSize))
     return Dependence::NoDep;
 
   const APInt *APDist = nullptr;

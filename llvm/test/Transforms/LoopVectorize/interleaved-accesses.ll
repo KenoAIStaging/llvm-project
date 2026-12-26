@@ -1435,33 +1435,28 @@ for.end:
   ret void
 }
 
-; FIXME: %l.1 partially overlaps an earlier store but is moved before it.
+; %l.1 partially overlaps an earlier store and must not be moved before it.
 define void @load_partially_overlapping_store(ptr %a, ptr noalias %b) {
 ; CHECK-LABEL: @load_partially_overlapping_store(
 ; CHECK-NEXT:  entry:
 ; CHECK-NEXT:    [[A_M29:%.*]] = getelementptr i8, ptr [[A:%.*]], i64 -29
 ; CHECK-NEXT:    [[A_M25:%.*]] = getelementptr i8, ptr [[A]], i64 -25
-; CHECK-NEXT:    br label [[VECTOR_PH:%.*]]
-; CHECK:       vector.ph:
-; CHECK-NEXT:    br label [[VECTOR_BODY:%.*]]
-; CHECK:       vector.body:
-; CHECK-NEXT:    [[TMP0:%.*]] = getelementptr inbounds i8, ptr [[A_M29]], i64 0
-; CHECK-NEXT:    [[WIDE_VEC:%.*]] = load <8 x i32>, ptr [[TMP0]], align 1
-; CHECK-NEXT:    [[STRIDED_VEC:%.*]] = shufflevector <8 x i32> [[WIDE_VEC]], <8 x i32> poison, <4 x i32> <i32 0, i32 2, i32 4, i32 6>
-; CHECK-NEXT:    [[STRIDED_VEC1:%.*]] = shufflevector <8 x i32> [[WIDE_VEC]], <8 x i32> poison, <4 x i32> <i32 1, i32 3, i32 5, i32 7>
-; CHECK-NEXT:    [[TMP1:%.*]] = getelementptr inbounds i8, ptr [[A]], i64 0
-; CHECK-NEXT:    [[TMP2:%.*]] = getelementptr inbounds i8, ptr [[A]], i64 8
-; CHECK-NEXT:    [[TMP3:%.*]] = getelementptr inbounds i8, ptr [[A]], i64 16
-; CHECK-NEXT:    [[TMP4:%.*]] = getelementptr inbounds i8, ptr [[A]], i64 24
-; CHECK-NEXT:    store i32 0, ptr [[TMP1]], align 1
-; CHECK-NEXT:    store i32 0, ptr [[TMP2]], align 1
-; CHECK-NEXT:    store i32 0, ptr [[TMP3]], align 1
-; CHECK-NEXT:    store i32 0, ptr [[TMP4]], align 1
-; CHECK-NEXT:    [[TMP5:%.*]] = add <4 x i32> [[STRIDED_VEC]], [[STRIDED_VEC1]]
-; CHECK-NEXT:    store <4 x i32> [[TMP5]], ptr [[B:%.*]], align 4
-; CHECK-NEXT:    br label [[MIDDLE_BLOCK:%.*]]
-; CHECK:       middle.block:
-; CHECK-NEXT:    br label [[EXIT:%.*]]
+; CHECK-NEXT:    br label [[LOOP:%.*]]
+; CHECK:       loop:
+; CHECK-NEXT:    [[IV:%.*]] = phi i64 [ 0, [[ENTRY:%.*]] ], [ [[IV_NEXT:%.*]], [[LOOP]] ]
+; CHECK-NEXT:    [[OFF:%.*]] = shl i64 [[IV]], 3
+; CHECK-NEXT:    [[GEP_0:%.*]] = getelementptr inbounds i8, ptr [[A_M29]], i64 [[OFF]]
+; CHECK-NEXT:    [[L_0:%.*]] = load i32, ptr [[GEP_0]], align 1
+; CHECK-NEXT:    [[GEP_A:%.*]] = getelementptr inbounds i8, ptr [[A]], i64 [[OFF]]
+; CHECK-NEXT:    store i32 0, ptr [[GEP_A]], align 1
+; CHECK-NEXT:    [[GEP_1:%.*]] = getelementptr inbounds i8, ptr [[A_M25]], i64 [[OFF]]
+; CHECK-NEXT:    [[L_1:%.*]] = load i32, ptr [[GEP_1]], align 1
+; CHECK-NEXT:    [[ADD:%.*]] = add i32 [[L_0]], [[L_1]]
+; CHECK-NEXT:    [[GEP_B:%.*]] = getelementptr inbounds i32, ptr [[B:%.*]], i64 [[IV]]
+; CHECK-NEXT:    store i32 [[ADD]], ptr [[GEP_B]], align 4
+; CHECK-NEXT:    [[IV_NEXT]] = add nuw nsw i64 [[IV]], 1
+; CHECK-NEXT:    [[EC:%.*]] = icmp eq i64 [[IV_NEXT]], 4
+; CHECK-NEXT:    br i1 [[EC]], label [[EXIT:%.*]], label [[LOOP]]
 ; CHECK:       exit:
 ; CHECK-NEXT:    ret void
 ;
