@@ -419,6 +419,14 @@ public:
   bool analyzeBranchPredicate(MachineBasicBlock &MBB,
                               MachineBranchPredicate &MBP,
                               bool AllowModify) const override;
+
+  std::optional<int64_t>
+  getConstantRegValueOnEdge(MachineBasicBlock &Pred,
+                            const MachineBasicBlock &Succ,
+                            Register Reg) const override;
+  MachineInstr *materializeConstant(MachineBasicBlock &MBB,
+                                    MachineBasicBlock::iterator I, Register Reg,
+                                    int64_t Value) const override;
   unsigned removeBranch(MachineBasicBlock &MBB,
                         int *BytesRemoved = nullptr) const override;
   unsigned insertBranch(MachineBasicBlock &MBB, MachineBasicBlock *TBB,

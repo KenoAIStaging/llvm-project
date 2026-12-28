@@ -460,6 +460,14 @@ public:
                               TargetInstrInfo::MachineBranchPredicate &MBP,
                               bool AllowModify = false) const override;
 
+  std::optional<int64_t>
+  getConstantRegValueOnEdge(MachineBasicBlock &Pred,
+                            const MachineBasicBlock &Succ,
+                            Register Reg) const override;
+  MachineInstr *materializeConstant(MachineBasicBlock &MBB,
+                                    MachineBasicBlock::iterator I, Register Reg,
+                                    int64_t Value) const override;
+
   unsigned removeBranch(MachineBasicBlock &MBB,
                         int *BytesRemoved = nullptr) const override;
   unsigned insertBranch(MachineBasicBlock &MBB, MachineBasicBlock *TBB,

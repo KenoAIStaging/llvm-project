@@ -5263,6 +5263,78 @@ inline static bool isDefConvertible(const MachineInstr &MI, bool &NoSignFlag,
   }
 }
 
+std::optional<int64_t>
+X86InstrInfo::getConstantRegValueOnEdge(MachineBasicBlock &Pred,
+                                        const MachineBasicBlock &Succ,
+                                        Register Reg) const {
+  const TargetRegisterClass *RC =
+      Pred.getParent()->getRegInfo().getRegClass(Reg);
+  if (!X86::GR64RegClass.hasSubClassEq(RC) &&
+      !X86::GR32RegClass.hasSubClassEq(RC))
+    return std::nullopt;
+
+  MachineBasicBlock *TBB = nullptr, *FBB = nullptr;
+  SmallVector<MachineOperand, 4> Cond;
+  if (analyzeBranch(Pred, TBB, FBB, Cond, /*AllowModify=*/false) ||
+      Cond.size() != 1)
+    return std::nullopt;
+  if (!FBB)
+    FBB = Pred.getNextNode();
+  int64_t CC = Cond[0].getImm();
+  if (TBB == FBB || (CC != X86::COND_E && CC != X86::COND_NE) ||
+      &Succ != (CC == X86::COND_E ? TBB : FBB))
+    return std::nullopt;
+
+  auto IsReg = [&](const MachineOperand &MO) {
+    return MO.isReg() && MO.getReg() == Reg && !MO.getSubReg();
+  };
+
+  // Find the instruction that sets the flags. The register must not change
+  // between it and the branch.
+  for (MachineInstr &MI : reverse(Pred)) {
+    if (!MI.modifiesRegister(X86::EFLAGS, &getRegisterInfo())) {
+      if (MI.modifiesRegister(Reg, /*TRI=*/nullptr))
+        return std::nullopt;
+      continue;
+    }
+
+    switch (MI.getOpcode()) {
+    case X86::TEST32rr:
+    case X86::TEST64rr:
+      if (IsReg(MI.getOperand(0)) && IsReg(MI.getOperand(1)))
+        return 0;
+      return std::nullopt;
+    case X86::CMP32ri:
+    case X86::CMP64ri32:
+      if (IsReg(MI.getOperand(0)) && MI.getOperand(1).isImm())
+        return SignExtend64<32>(MI.getOperand(1).getImm());
+      return std::nullopt;
+    default: {
+      // ZF is set if the result is zero.
+      bool NoSignFlag, ClearsOverflowFlag;
+      if (isDefConvertible(MI, NoSignFlag, ClearsOverflowFlag) &&
+          IsReg(MI.getOperand(0)))
+        return 0;
+      return std::nullopt;
+    }
+    }
+  }
+  return std::nullopt;
+}
+
+MachineInstr *X86InstrInfo::materializeConstant(MachineBasicBlock &MBB,
+                                                MachineBasicBlock::iterator I,
+                                                Register Reg,
+                                                int64_t Value) const {
+  // Do not use MOV32r0, since EFLAGS may be live.
+  const TargetRegisterClass *RC =
+      MBB.getParent()->getRegInfo().getRegClass(Reg);
+  unsigned Opc = X86::MOV32ri;
+  if (X86::GR64RegClass.hasSubClassEq(RC))
+    Opc = isUInt<32>(Value) ? X86::MOV32ri64 : X86::MOV64ri32;
+  return BuildMI(MBB, I, DebugLoc(), get(Opc), Reg).addImm(Value);
+}
+
 /// Check whether the use can be converted to remove a comparison against zero.
 /// Returns the EFLAGS condition and the operand that we are comparing against zero.
 static std::pair<X86::CondCode, unsigned> isUseDefConvertible(const MachineInstr &MI) {

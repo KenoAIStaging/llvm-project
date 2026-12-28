@@ -810,6 +810,25 @@ public:
     return true;
   }
 
+  /// If control flow can only go from \p Pred to \p Succ if the virtual
+  /// register \p Reg holds a certain constant at the end of \p Pred, because of
+  /// an equality comparison, return that constant. This must only return
+  /// constants that can be passed to materializeConstant for \p Reg.
+  virtual std::optional<int64_t>
+  getConstantRegValueOnEdge(MachineBasicBlock &Pred,
+                            const MachineBasicBlock &Succ, Register Reg) const {
+    return std::nullopt;
+  }
+
+  /// Insert an instruction before \p I that sets the virtual register \p Reg to
+  /// a constant returned by getConstantRegValueOnEdge. The instruction must be
+  /// as cheap as a move and must not clobber any other register.
+  virtual MachineInstr *materializeConstant(MachineBasicBlock &MBB,
+                                            MachineBasicBlock::iterator I,
+                                            Register Reg, int64_t Value) const {
+    llvm_unreachable("Target didn't implement materializeConstant!");
+  }
+
   /// Remove the branching code at the end of the specific MBB.
   /// This is only invoked in cases where analyzeBranch returns success. It
   /// returns the number of instructions that were removed.

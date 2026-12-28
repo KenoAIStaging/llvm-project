@@ -35,6 +35,7 @@
 #include "llvm/CodeGen/TargetRegisterInfo.h"
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <queue>
 #include <utility>
 
@@ -359,6 +360,17 @@ private:
                                    AllocationOrder &Order, MCRegister PhysReg,
                                    uint8_t &CostPerUseLimit,
                                    SmallVectorImpl<Register> &NewVRegs);
+  /// Return the constant that VirtReg holds on entry to \p MBB because of a
+  /// dominating branch, if any.
+  std::optional<int64_t> getKnownConstantOnEntry(const LiveInterval &VirtReg,
+                                                 MachineBasicBlock *MBB) const;
+  /// If branches imply that VirtReg holds a constant at each call that it is
+  /// live across, materialize the constant after the calls instead of keeping
+  /// the value in a register or stack slot, as long as this costs less than
+  /// \p MaxCost.
+  bool trySplitAtKnownConstants(const LiveInterval &VirtReg,
+                                BlockFrequency MaxCost,
+                                SmallVectorImpl<Register> &NewVRegs);
   /// Return the rematerialization cost, or BlockFrequency::max() if
   /// rematerialization is not possible.
   BlockFrequency calcRematCost(const LiveInterval &VirtReg,
