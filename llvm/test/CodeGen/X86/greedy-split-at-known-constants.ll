@@ -22,7 +22,7 @@ define i64 @release_value(ptr %o) nounwind {
 ; CHECK-NEXT:  .LBB0_1: # %if.then
 ; CHECK-NEXT:    pushq %rax
 ; CHECK-NEXT:    callq destroy@PLT
-; CHECK-NEXT:    movl $0, %eax
+; CHECK-NEXT:    xorl %eax, %eax
 ; CHECK-NEXT:    addq $8, %rsp
 ; CHECK-NEXT:    retq
 entry:
@@ -82,14 +82,14 @@ define i64 @region(i64 %x, i1 %c) nounwind {
 ; CHECK-NEXT:    je .LBB2_3
 ; CHECK-NEXT:  # %bb.2: # %b
 ; CHECK-NEXT:    callq g@PLT
-; CHECK-NEXT:    movl $0, %edi
+; CHECK-NEXT:    xorl %edi, %edi
 ; CHECK-NEXT:    callq use@PLT
 ; CHECK-NEXT:    jmp .LBB2_4
 ; CHECK-NEXT:  .LBB2_3: # %d
 ; CHECK-NEXT:    xorl %edi, %edi
 ; CHECK-NEXT:    callq destroy@PLT
 ; CHECK-NEXT:  .LBB2_4:
-; CHECK-NEXT:    movl $0, %eax
+; CHECK-NEXT:    xorl %eax, %eax
 ; CHECK-NEXT:    addq $8, %rsp
 ; CHECK-NEXT:    retq
 entry:
