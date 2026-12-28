@@ -528,7 +528,8 @@ define i1 @usubo_ult_cmp_dominates_i64(i64 %x, i64 %y, ptr %p, i1 %cond) {
 ; CHECK-NEXT:    call void @call(i1 [[OV]])
 ; CHECK-NEXT:    br i1 [[OV]], label [[END:%.*]], label [[F]]
 ; CHECK:       f:
-; CHECK-NEXT:    ret i1 [[COND]]
+; CHECK-NEXT:    [[COND_PHI:%.*]] = phi i1 [ true, [[T]] ], [ false, [[ENTRY:%.*]] ]
+; CHECK-NEXT:    ret i1 [[COND_PHI]]
 ; CHECK:       end:
 ; CHECK-NEXT:    [[TMP0:%.*]] = call { i64, i1 } @llvm.usub.with.overflow.i64(i64 [[X]], i64 [[Y]])
 ; CHECK-NEXT:    [[MATH:%.*]] = extractvalue { i64, i1 } [[TMP0]], 0

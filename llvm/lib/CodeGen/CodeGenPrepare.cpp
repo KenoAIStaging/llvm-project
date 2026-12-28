@@ -20,6 +20,7 @@
 #include "llvm/ADT/MapVector.h"
 #include "llvm/ADT/PointerIntPair.h"
 #include "llvm/ADT/STLExtras.h"
+#include "llvm/ADT/SetVector.h"
 #include "llvm/ADT/SmallPtrSet.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/Statistic.h"
@@ -118,6 +119,8 @@ STATISTIC(NumPHIsElim, "Number of trivial PHIs eliminated");
 STATISTIC(NumGEPsElim, "Number of GEPs converted to casts");
 STATISTIC(NumCmpUses, "Number of uses of Cmp expressions replaced with uses of "
                       "sunken Cmps");
+STATISTIC(NumCondPhis, "Number of phis created to avoid keeping a branch "
+                       "condition live across a call");
 STATISTIC(NumCastUses, "Number of uses of Cast expressions replaced with uses "
                        "of sunken Casts");
 STATISTIC(NumMemoryInsts, "Number of memory instructions whose address "
@@ -324,6 +327,8 @@ private:
       bool HasPromoted, TypePromotionTransaction &TPT,
       SmallVectorImpl<Instruction *> &SpeculativelyMovedExts);
   bool splitBranchCondition(Function &F);
+  bool mayCallBetween(BasicBlock *Head, BasicBlock *Merge) const;
+  bool replaceCondLiveAcrossCallWithPhi(CondBrInst *Br);
   bool simplifyOffsetableRelocate(GCStatepointInst &I);
 
   bool tryToSinkFreeOperands(Instruction *I);
@@ -528,6 +533,14 @@ bool CodeGenPrepare::_run(Function &F) {
   // If we are optimzing huge function, we need to consider the build time.
   // Because the basic algorithm's complex is near O(N!).
   IsHugeFunc = F.size() > Opts.cgp_huge_func;
+
+  // This has to happen before the main loop sinks compares into the blocks that
+  // use them, as that hides the relation between the compare and the branch.
+  if (Opts.cgp_branch_opts && !TLI->hasMultipleConditionRegisters(
+                                  EVT::getEVT(Type::getInt1Ty(F.getContext()))))
+    for (BasicBlock &BB : F)
+      if (auto *Br = dyn_cast<CondBrInst>(BB.getTerminator()))
+        EverMadeChange |= replaceCondLiveAcrossCallWithPhi(Br);
 
   bool MadeChange = true;
   bool FuncIterated = false;
@@ -2193,6 +2206,178 @@ bool CodeGenPrepare::optimizeCmp(CmpInst *Cmp, ModifyDT &ModifiedDT) {
     return true;
 
   return false;
+}
+
+/// Return true if \p I is expected to clobber the caller-saved registers.
+static bool isRealCall(const Instruction &I, const TargetTransformInfo &TTI) {
+  auto *CB = dyn_cast<CallBase>(&I);
+  if (!CB || CB->isInlineAsm())
+    return false;
+  const Function *Callee = CB->getCalledFunction();
+  return !Callee || TTI.isLoweredToCall(Callee);
+}
+
+/// Return true if a path from the end of \p Head to the start of \p Merge may
+/// contain a call. \p Head must dominate \p Merge.
+bool CodeGenPrepare::mayCallBetween(BasicBlock *Head, BasicBlock *Merge) const {
+  // Limit the compile time spent on large regions.
+  constexpr unsigned MaxBlocks = 32;
+
+  SmallPtrSet<BasicBlock *, 16> Visited = {Head, Merge};
+  SmallVector<BasicBlock *, 16> Worklist(predecessors(Merge));
+  while (!Worklist.empty()) {
+    BasicBlock *BB = Worklist.pop_back_val();
+    if (!Visited.insert(BB).second)
+      continue;
+    if (Visited.size() > MaxBlocks)
+      return false;
+    if (any_of(*BB, [&](Instruction &I) { return isRealCall(I, *TTI); }))
+      return true;
+    append_range(Worklist, predecessors(BB));
+  }
+  return false;
+}
+
+/// If the condition of a branch is used again where the two sides of the branch
+/// meet, its value there only depends on the side that was taken:
+///
+///   head:
+///     %cond = icmp eq i64 %x, 0
+///     br i1 %cond, label %then, label %merge
+///   then:
+///     call void @f()
+///     br label %merge
+///   merge:
+///     ret i1 %cond
+///   =>
+///   merge:
+///     %cond.phi = phi i1 [ true, %then ], [ false, %head ]
+///     ret i1 %cond.phi
+///
+/// InstCombine canonicalizes to the first form, which is easier to analyze. But
+/// if there is a call on one of the sides, it needs a callee-saved register for
+/// %cond (or for %x, once the compare is sunk), and the code to save it can
+/// prevent shrink-wrapping for the other side. The constants are cheap to
+/// materialize after the call. This is hard to recover in the register
+/// allocator: rematerialization only considers the instruction that defines a
+/// value, and unless the compare is an equality, the branch does not determine
+/// the value of %x, only that of the compare.
+bool CodeGenPrepare::replaceCondLiveAcrossCallWithPhi(CondBrInst *Br) {
+  // Limit the compile time spent on values with many uses.
+  constexpr unsigned MaxUses = 16;
+
+  BasicBlock *Head = Br->getParent();
+  BasicBlock *TrueBB = Br->getSuccessor(0);
+  BasicBlock *FalseBB = Br->getSuccessor(1);
+  Value *Cond = Br->getCondition();
+  if (TrueBB == FalseBB || isa<Constant>(Cond) || Cond->hasOneUse() ||
+      Cond->hasNUsesOrMore(MaxUses))
+    return false;
+
+  // Find the uses after the branch. They all have to be in the same block, or
+  // the condition would stay live anyway.
+  auto *CondInst = dyn_cast<Instruction>(Cond);
+  BasicBlock *DefBB =
+      CondInst ? CondInst->getParent() : &Head->getParent()->getEntryBlock();
+  BasicBlock *Merge = nullptr;
+  SmallSetVector<Instruction *, 4> Users;
+  for (Use &U : Cond->uses()) {
+    auto *User = cast<Instruction>(U.getUser());
+    BasicBlock *UserBB = User->getParent();
+    if (auto *PN = dyn_cast<PHINode>(User)) {
+      // The condition is used at the end of the incoming block.
+      UserBB = PN->getIncomingBlock(U);
+      if (UserBB != Head && UserBB != DefBB)
+        return false;
+      continue;
+    }
+    if (UserBB == Head || UserBB == DefBB)
+      continue;
+    // Branches and selects can use the flags of a compare directly, so a phi
+    // would not be simpler.
+    if (isa<CondBrInst, SelectInst>(User) || (Merge && Merge != UserBB))
+      return false;
+    Merge = UserBB;
+    Users.insert(User);
+  }
+  if (!Merge)
+    return false;
+
+  // The condition must be known on each edge into the block.
+  DominatorTree &DT = getDT();
+  if (!DT.isReachableFromEntry(Merge) ||
+      DT.getNode(Merge)->getIDom() != DT.getNode(Head))
+    return false;
+  BasicBlockEdge TrueEdge(Head, TrueBB), FalseEdge(Head, FalseBB);
+  SmallVector<std::pair<BasicBlock *, bool>, 4> Incoming;
+  for (BasicBlock *Pred : predecessors(Merge)) {
+    BasicBlockEdge Edge(Pred, Merge);
+    if (DT.dominates(TrueEdge, Edge))
+      Incoming.emplace_back(Pred, true);
+    else if (DT.dominates(FalseEdge, Edge))
+      Incoming.emplace_back(Pred, false);
+    else
+      return false;
+  }
+  if (all_equal(make_second_range(Incoming)))
+    return false;
+
+  // Compares are sunk to their uses, which keeps the operands live instead. If
+  // these are live after the branch for another reason, nothing is gained.
+  if (auto *Cmp = dyn_cast<CmpInst>(Cond))
+    if (all_of(Cmp->operands(), [&](Value *Op) {
+          return isa<Constant>(Op) || Op->hasNUsesOrMore(MaxUses) ||
+                 any_of(Op->uses(), [&](Use &U) {
+                   auto *User = cast<Instruction>(U.getUser());
+                   auto *PN = dyn_cast<PHINode>(User);
+                   return DT.dominates(Merge, PN ? PN->getIncomingBlock(U)
+                                                 : User->getParent());
+                 });
+        }))
+      return false;
+
+  // A call before one of the uses needs a callee-saved register in any case.
+  unsigned NumUsersLeft = Users.size();
+  for (Instruction &I : *Merge) {
+    if (Users.contains(&I) && --NumUsersLeft == 0)
+      break;
+    if (isRealCall(I, *TTI))
+      return false;
+  }
+
+  if (!mayCallBetween(Head, Merge))
+    return false;
+
+  LLVM_DEBUG(dbgs() << "Replacing uses of " << *Cond << " in "
+                    << Merge->getName() << " with a phi\n");
+
+  auto CreatePhi = [&](bool Invert) {
+    auto *PN = PHINode::Create(Cond->getType(), Incoming.size(),
+                               Cond->getName() + (Invert ? ".not" : ".phi"));
+    PN->insertBefore(Merge->begin());
+    if (CondInst)
+      PN->setDebugLoc(CondInst->getDebugLoc());
+    for (auto [Pred, Val] : Incoming)
+      PN->addIncoming(ConstantInt::getBool(Cond->getType(), Val != Invert),
+                      Pred);
+    ++NumCondPhis;
+    return PN;
+  };
+
+  PHINode *Phi = nullptr, *NotPhi = nullptr;
+  for (Instruction *User : Users) {
+    if (match(User, m_Not(m_Specific(Cond)))) {
+      if (!NotPhi)
+        NotPhi = CreatePhi(/*Invert=*/true);
+      User->replaceAllUsesWith(NotPhi);
+      User->eraseFromParent();
+      continue;
+    }
+    if (!Phi)
+      Phi = CreatePhi(/*Invert=*/false);
+    User->replaceUsesOfWith(Cond, Phi);
+  }
+  return true;
 }
 
 /// Duplicate and sink the given 'and' instruction into user blocks where it is

@@ -162,15 +162,12 @@ end:
 define i1 @usubo_ult_cmp_dominates_i64(i64 %x, i64 %y, ptr %p, i1 %cond) nounwind {
 ; CHECK-LABEL: usubo_ult_cmp_dominates_i64:
 ; CHECK:       # %bb.0: # %entry
-; CHECK-NEXT:    pushq %rbp
 ; CHECK-NEXT:    pushq %r15
 ; CHECK-NEXT:    pushq %r14
 ; CHECK-NEXT:    pushq %rbx
-; CHECK-NEXT:    pushq %rax
-; CHECK-NEXT:    movl %ecx, %ebp
-; CHECK-NEXT:    testb $1, %bpl
-; CHECK-NEXT:    je .LBB9_2
-; CHECK-NEXT:  # %bb.1: # %t
+; CHECK-NEXT:    testb $1, %cl
+; CHECK-NEXT:    je .LBB9_1
+; CHECK-NEXT:  # %bb.2: # %t
 ; CHECK-NEXT:    movq %rdx, %rbx
 ; CHECK-NEXT:    movq %rdi, %r14
 ; CHECK-NEXT:    xorl %edi, %edi
@@ -179,19 +176,20 @@ define i1 @usubo_ult_cmp_dominates_i64(i64 %x, i64 %y, ptr %p, i1 %cond) nounwin
 ; CHECK-NEXT:    movq %rsi, %r15
 ; CHECK-NEXT:    callq call@PLT
 ; CHECK-NEXT:    subq %r15, %r14
-; CHECK-NEXT:    jae .LBB9_2
-; CHECK-NEXT:  # %bb.4: # %end
+; CHECK-NEXT:    movb $1, %al
+; CHECK-NEXT:    jae .LBB9_3
+; CHECK-NEXT:  # %bb.5: # %end
 ; CHECK-NEXT:    setb %al
 ; CHECK-NEXT:    movq %r14, (%rbx)
-; CHECK-NEXT:    jmp .LBB9_3
-; CHECK-NEXT:  .LBB9_2: # %f
-; CHECK-NEXT:    movl %ebp, %eax
+; CHECK-NEXT:    jmp .LBB9_4
+; CHECK-NEXT:  .LBB9_1:
+; CHECK-NEXT:    xorl %eax, %eax
 ; CHECK-NEXT:  .LBB9_3: # %f
-; CHECK-NEXT:    addq $8, %rsp
+; CHECK-NEXT:    # kill: def $al killed $al killed $eax
+; CHECK-NEXT:  .LBB9_4: # %f
 ; CHECK-NEXT:    popq %rbx
 ; CHECK-NEXT:    popq %r14
 ; CHECK-NEXT:    popq %r15
-; CHECK-NEXT:    popq %rbp
 ; CHECK-NEXT:    retq
 entry:
   br i1 %cond, label %t, label %f
