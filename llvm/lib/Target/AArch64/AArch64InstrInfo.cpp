@@ -688,6 +688,121 @@ bool AArch64InstrInfo::analyzeBranchPredicate(MachineBasicBlock &MBB,
   }
 }
 
+std::optional<int64_t>
+AArch64InstrInfo::getConstantRegValueOnEdge(MachineBasicBlock &Pred,
+                                            const MachineBasicBlock &Succ,
+                                            Register Reg) const {
+  const TargetRegisterClass *RC =
+      Pred.getParent()->getRegInfo().getRegClass(Reg);
+  bool Is64Bit = AArch64::GPR64RegClass.hasSubClassEq(RC);
+  if (!Is64Bit && !AArch64::GPR32RegClass.hasSubClassEq(RC))
+    return std::nullopt;
+
+  MachineBasicBlock *TBB = nullptr, *FBB = nullptr;
+  SmallVector<MachineOperand, 4> Cond;
+  if (analyzeBranch(Pred, TBB, FBB, Cond) || Cond.empty())
+    return std::nullopt;
+  if (!FBB)
+    FBB = Pred.getNextNode();
+  if (TBB == FBB)
+    return std::nullopt;
+
+  auto IsReg = [&](const MachineOperand &MO) {
+    return MO.isReg() && MO.getReg() == Reg && !MO.getSubReg();
+  };
+
+  if (Cond[0].getImm() == -1) {
+    // Folded compare-and-branch.
+    unsigned Opc = Cond[1].getImm();
+    bool IsCBZ = Opc == AArch64::CBZW || Opc == AArch64::CBZX;
+    bool IsCBNZ = Opc == AArch64::CBNZW || Opc == AArch64::CBNZX;
+    if ((IsCBZ || IsCBNZ) && &Succ == (IsCBZ ? TBB : FBB) && IsReg(Cond[2]))
+      return 0;
+    return std::nullopt;
+  }
+
+  auto CC = (AArch64CC::CondCode)Cond[0].getImm();
+  if ((CC != AArch64CC::EQ && CC != AArch64CC::NE) ||
+      &Succ != (CC == AArch64CC::EQ ? TBB : FBB))
+    return std::nullopt;
+
+  // Find the instruction that sets the flags. The register must not change
+  // between it and the branch.
+  for (MachineInstr &MI : reverse(Pred)) {
+    if (!MI.modifiesRegister(AArch64::NZCV, &getRegisterInfo())) {
+      if (MI.modifiesRegister(Reg, /*TRI=*/nullptr))
+        return std::nullopt;
+      continue;
+    }
+
+    bool IsAdd = false;
+    switch (MI.getOpcode()) {
+    default:
+      return std::nullopt;
+    case AArch64::ADDSWri:
+    case AArch64::ADDSXri:
+      IsAdd = true;
+      [[fallthrough]];
+    case AArch64::SUBSWri:
+    case AArch64::SUBSXri: {
+      if (IsReg(MI.getOperand(0)))
+        return 0;
+      if (!IsReg(MI.getOperand(1)) || !MI.getOperand(2).isImm())
+        return std::nullopt;
+      int64_t Imm = MI.getOperand(2).getImm()
+                    << AArch64_AM::getShiftValue(MI.getOperand(3).getImm());
+      if (IsAdd)
+        Imm = -Imm;
+      // Only return constants that need a single MOVZ or MOVN.
+      if (!isUInt<16>(Imm) && !isUInt<16>(~Imm))
+        return std::nullopt;
+      return Imm;
+    }
+    case AArch64::ADDSWrr:
+    case AArch64::ADDSWrs:
+    case AArch64::ADDSWrx:
+    case AArch64::ADDSXrr:
+    case AArch64::ADDSXrs:
+    case AArch64::ADDSXrx:
+    case AArch64::ADDSXrx64:
+    case AArch64::SUBSWrr:
+    case AArch64::SUBSWrs:
+    case AArch64::SUBSWrx:
+    case AArch64::SUBSXrr:
+    case AArch64::SUBSXrs:
+    case AArch64::SUBSXrx:
+    case AArch64::SUBSXrx64:
+    case AArch64::ANDSWri:
+    case AArch64::ANDSWrr:
+    case AArch64::ANDSWrs:
+    case AArch64::ANDSXri:
+    case AArch64::ANDSXrr:
+    case AArch64::ANDSXrs:
+    case AArch64::BICSWrr:
+    case AArch64::BICSWrs:
+    case AArch64::BICSXrr:
+    case AArch64::BICSXrs:
+      // The Z flag is set if the result is zero.
+      if (IsReg(MI.getOperand(0)))
+        return 0;
+      return std::nullopt;
+    }
+  }
+  return std::nullopt;
+}
+
+MachineInstr *
+AArch64InstrInfo::materializeConstant(MachineBasicBlock &MBB,
+                                      MachineBasicBlock::iterator I,
+                                      Register Reg, int64_t Value) const {
+  const TargetRegisterClass *RC =
+      MBB.getParent()->getRegInfo().getRegClass(Reg);
+  bool Is64Bit = AArch64::GPR64RegClass.hasSubClassEq(RC);
+  return BuildMI(MBB, I, DebugLoc(),
+                 get(Is64Bit ? AArch64::MOVi64imm : AArch64::MOVi32imm), Reg)
+      .addImm(Value);
+}
+
 bool AArch64InstrInfo::reverseBranchCondition(
     SmallVectorImpl<MachineOperand> &Cond) const {
   if (Cond[0].getImm() != -1) {

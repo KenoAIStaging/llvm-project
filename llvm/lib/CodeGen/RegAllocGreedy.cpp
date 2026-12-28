@@ -19,6 +19,7 @@
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/BitVector.h"
 #include "llvm/ADT/IndexedMap.h"
+#include "llvm/ADT/MapVector.h"
 #include "llvm/ADT/SmallSet.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/Statistic.h"
@@ -82,6 +83,8 @@ using namespace llvm;
 STATISTIC(NumGlobalSplits, "Number of split global live ranges");
 STATISTIC(NumLocalSplits,  "Number of split local live ranges");
 STATISTIC(NumEvicted,      "Number of interferences evicted");
+STATISTIC(NumKnownConstantSplits,
+          "Number of live ranges split at calls where their value is constant");
 
 static cl::opt<SplitEditor::ComplementSpillMode> SplitSpillMode(
     "split-spill-mode", cl::Hidden,
@@ -144,6 +147,12 @@ static cl::opt<unsigned> SplitThresholdForRegWithHint(
     cl::desc("The threshold for splitting a virtual register with a hint, in "
              "percentage"),
     cl::init(75), cl::Hidden);
+
+static cl::opt<bool> SplitAtKnownConstants(
+    "greedy-split-at-known-constants",
+    cl::desc("Materialize values that a branch implies to be constant after "
+             "calls instead of keeping them live across the calls"),
+    cl::init(true), cl::Hidden);
 
 static RegisterRegAlloc greedyRegAlloc("greedy", "greedy register allocator",
                                        createGreedyRegisterAllocator);
@@ -1445,6 +1454,9 @@ bool RAGreedy::trySplitAroundHintReg(MCRegister Hint,
   if (Cost == BlockFrequency(0))
     return false;
 
+  if (trySplitAtKnownConstants(VirtReg, Cost, NewVRegs))
+    return true;
+
   unsigned NumCands = 0;
   unsigned BestCand = NoCand;
   SA->analyze(&VirtReg);
@@ -1991,6 +2003,10 @@ MCRegister RAGreedy::trySplit(const LiveInterval &VirtReg,
   NamedRegionTimer T("global_split", "Global Splitting", TimerGroupName,
                      TimerGroupDescription, TimePassesIsEnabled);
 
+  // Materializing a constant is cheaper than any copy, spill or reload.
+  if (trySplitAtKnownConstants(VirtReg, BlockFrequency::max(), NewVRegs))
+    return MCRegister();
+
   SA->analyze(&VirtReg);
 
   // First try to split around a region spanning multiple blocks. RS_Split2
@@ -2372,6 +2388,213 @@ BlockFrequency RAGreedy::calcSpillCost(const LiveInterval &LI) {
   return BlockFrequency(SpillCost);
 }
 
+std::optional<int64_t>
+RAGreedy::getKnownConstantOnEntry(const LiveInterval &VirtReg,
+                                  MachineBasicBlock *MBB) const {
+  // Limit the compile time spent on deep dominator trees.
+  constexpr unsigned MaxDepth = 16;
+
+  // If the same value is live on entry to a dominating block, it can not have
+  // been redefined on a path between the blocks without passing through the
+  // dominating block again. So what is known there also holds here.
+  const VNInfo *VNI = VirtReg.getVNInfoAt(LIS->getMBBStartIdx(MBB));
+  if (!VNI)
+    return std::nullopt;
+  for (unsigned Depth = 0; Depth != MaxDepth; ++Depth) {
+    if (VirtReg.getVNInfoAt(LIS->getMBBStartIdx(MBB)) != VNI)
+      return std::nullopt;
+    if (MBB->pred_size() == 1)
+      if (auto C = TII->getConstantRegValueOnEdge(**MBB->pred_begin(), *MBB,
+                                                  VirtReg.reg()))
+        return C;
+    const MachineDomTreeNode *Node = DomTree->getNode(MBB);
+    if (!Node || !Node->getIDom())
+      return std::nullopt;
+    MBB = Node->getIDom()->getBlock();
+  }
+  return std::nullopt;
+}
+
+/// The value of a register can be known from an equality comparison:
+///
+///   bb.0:
+///     %0 = ...
+///     TEST %0, %0
+///     JNE %bb.2
+///   bb.1:
+///     CALL @f
+///   bb.2:
+///     use %0
+///
+/// Nothing defines %0 in bb.1, so it can not be rematerialized like other
+/// constants. Here, we add the missing definition after the call:
+///
+///   bb.1:
+///     CALL @f
+///     %0 = MOV 0
+///
+/// Then %0 is no longer live across the call, and does not need a callee-saved
+/// register or a stack slot.
+bool RAGreedy::trySplitAtKnownConstants(const LiveInterval &VirtReg,
+                                        BlockFrequency MaxCost,
+                                        SmallVectorImpl<Register> &NewVRegs) {
+  // Limit the compile time spent on large live ranges.
+  constexpr unsigned MaxBlocks = 64;
+
+  Register Reg = VirtReg.reg();
+  if (!SplitAtKnownConstants || !VirtReg.isSpillable() ||
+      VirtReg.hasSubRanges() || LIS->intervalIsInOneMBB(VirtReg))
+    return false;
+
+  // Find the calls that VirtReg is live across. Its value has to be known at
+  // all of them, or it needs a callee-saved register or a stack slot anyway.
+  ArrayRef<SlotIndex> RegMaskSlots = LIS->getRegMaskSlots();
+  SmallSet<SlotIndex, 8> Calls;
+  SmallMapVector<MachineBasicBlock *, int64_t, 4> KnownValues;
+  for (const LiveRange::Segment &S : VirtReg) {
+    for (const SlotIndex *I = llvm::lower_bound(RegMaskSlots, S.start);
+         I != RegMaskSlots.end() && *I < S.end; ++I) {
+      MachineBasicBlock *MBB = LIS->getMBBFromIndex(*I);
+      if (VirtReg.getVNInfoAt(LIS->getMBBStartIdx(MBB)) != S.valno)
+        return false;
+      if (!KnownValues.contains(MBB)) {
+        std::optional<int64_t> C = getKnownConstantOnEntry(VirtReg, MBB);
+        if (!C)
+          return false;
+        KnownValues[MBB] = *C;
+      }
+      Calls.insert(I->getBaseIndex());
+    }
+  }
+  if (Calls.empty())
+    return false;
+
+  // Collect the blocks with uses, and check that we can handle all of them.
+  for (MachineInstr &MI : MRI->reg_nodbg_instructions(Reg)) {
+    if (MI.isBundled())
+      return false;
+    for (const MachineOperand &MO : MI.operands())
+      if (MO.isReg() && MO.getReg() == Reg && (MO.getSubReg() || MO.isUndef()))
+        return false;
+  }
+
+  // Compute where the value is needed if it ends at each of the calls.
+  struct BlockInfo {
+    bool UpwardUse = false; // Used before any call or definition.
+    bool Ends = false;      // Contains a call or definition.
+    bool LiveIn = false;
+  };
+  MapVector<MachineBasicBlock *, BlockInfo> Blocks;
+  for (const LiveRange::Segment &S : VirtReg) {
+    MachineFunction::iterator MBBI =
+        LIS->getMBBFromIndex(S.start)->getIterator();
+    for (; MBBI != MF->end() && LIS->getMBBStartIdx(&*MBBI) < S.end; ++MBBI) {
+      auto [It, Inserted] = Blocks.try_emplace(&*MBBI);
+      if (!Inserted)
+        continue;
+      if (Blocks.size() > MaxBlocks)
+        return false;
+      BlockInfo &BI = It->second;
+      for (MachineInstr &MI : *MBBI) {
+        if (MI.isDebugOrPseudoInstr())
+          continue;
+        auto [Reads, Writes] = MI.readsWritesVirtualRegister(Reg);
+        BI.UpwardUse |= Reads;
+        BI.Ends |= Writes || Calls.contains(LIS->getInstructionIndex(MI));
+        if (BI.UpwardUse || BI.Ends)
+          break;
+      }
+      BI.LiveIn = BI.UpwardUse;
+    }
+  }
+  auto IsLiveOut = [&](MachineBasicBlock *MBB) {
+    return any_of(MBB->successors(), [&](MachineBasicBlock *Succ) {
+      auto It = Blocks.find(Succ);
+      return It != Blocks.end() && It->second.LiveIn;
+    });
+  };
+  bool Changed = true;
+  while (Changed) {
+    Changed = false;
+    for (auto &[MBB, BI] : reverse(Blocks)) {
+      if (BI.LiveIn || BI.Ends || !IsLiveOut(MBB))
+        continue;
+      BI.LiveIn = true;
+      Changed = true;
+    }
+  }
+
+  // Find out where to materialize the constants.
+  SmallVector<std::pair<MachineBasicBlock *, MachineBasicBlock::iterator>, 4>
+      InsertPts;
+  BlockFrequency Cost;
+  for (auto [MBB, Value] : KnownValues) {
+    MachineBasicBlock::iterator FirstTerm = MBB->getFirstTerminator();
+    bool AfterCall = false, AfterTerm = false;
+    for (MachineInstr &MI : *MBB) {
+      if (MI.isDebugOrPseudoInstr())
+        continue;
+      AfterTerm |= MI.getIterator() == FirstTerm;
+      auto [Reads, Writes] = MI.readsWritesVirtualRegister(Reg);
+      if (Reads && AfterCall) {
+        InsertPts.emplace_back(MBB, AfterTerm ? FirstTerm : MI.getIterator());
+        AfterCall = false;
+      }
+      if (Calls.contains(LIS->getInstructionIndex(MI))) {
+        // There is no place to insert something after a terminator.
+        if (AfterTerm)
+          return false;
+        AfterCall = true;
+      } else if (Writes) {
+        AfterCall = false;
+      }
+    }
+    if (AfterCall && IsLiveOut(MBB)) {
+      // The call can branch to these blocks, before the constant is available.
+      for (MachineBasicBlock *Succ : MBB->successors())
+        if ((Succ->isEHPad() || Succ->isInlineAsmBrIndirectTarget()) &&
+            LIS->isLiveInToMBB(VirtReg, Succ))
+          return false;
+      InsertPts.emplace_back(MBB, FirstTerm);
+    }
+  }
+  for (auto [MBB, InsertPt] : InsertPts)
+    Cost += MBFI->getBlockFreq(MBB);
+  if (Cost >= MaxCost)
+    return false;
+
+  LLVM_DEBUG(dbgs() << "Splitting " << printReg(Reg, TRI) << " at "
+                    << Calls.size() << " calls where its value is constant\n");
+  ++NumKnownConstantSplits;
+
+  LiveRangeEdit LREdit(&VirtReg, NewVRegs, *MF, *LIS, VRM, this, &DeadRemats);
+  for (auto [MBB, InsertPt] : InsertPts) {
+    MachineInstr *MI =
+        TII->materializeConstant(*MBB, InsertPt, Reg, KnownValues[MBB]);
+    LIS->InsertMachineInstrInMaps(*MI);
+  }
+
+  // Move everything to a new register, and compute its live range from scratch.
+  // It may have multiple parts now that do not need to be in the same register.
+  Register NewReg = LREdit.createFrom(Reg);
+  for (MachineOperand &MO : make_early_inc_range(MRI->reg_operands(Reg)))
+    MO.setReg(NewReg);
+  if (LIS->hasInterval(NewReg))
+    LIS->removeInterval(NewReg);
+  LiveInterval &NewLI = LIS->createAndComputeVirtRegInterval(NewReg);
+  SmallVector<LiveInterval *, 4> SplitLIs;
+  LIS->splitSeparateComponents(NewLI, SplitLIs);
+  for (LiveInterval *LI : SplitLIs)
+    VRM->setIsSplitFromReg(LI->reg(), VRM->getOriginal(Reg));
+
+  LREdit.calculateRegClassAndHint(*MF, *VRAI);
+  DebugVars->splitRegister(Reg, LREdit.regs(), *LIS);
+
+  if (VerifyEnabled)
+    MF->verify(LIS, Indexes, "After splitting at known constants", &errs());
+  return true;
+}
+
 /// Using a CSR for the first time has a cost because it causes push|pop
 /// to be added to prologue|epilogue. Splitting a cold section of the live
 /// range can have lower cost than using the CSR for the first time;
@@ -2655,6 +2878,17 @@ MCRegister RAGreedy::selectOrSplitImpl(const LiveInterval &VirtReg,
       AllocationOrder::create(VirtReg.reg(), *VRM, RegClassInfo, Matrix);
   if (MCRegister PhysReg =
           tryAssign(VirtReg, Order, NewVRegs, FixedRegisters)) {
+    // Prefer to materialize a constant over saving and restoring a CSR. This
+    // does not depend on CSRCost, which is zero for targets that did not opt in
+    // to splitting and spilling instead of using a CSR.
+    if (NewVRegs.empty() && EvictAdvisor->isUnusedCalleeSavedReg(PhysReg) &&
+        ExtraInfo->getStage(VirtReg) < RS_Split &&
+        !MF->getFunction().hasOptSize() &&
+        trySplitAtKnownConstants(
+            VirtReg,
+            BlockFrequency(2 * MBFI->getEntryFreq().getFrequency()), NewVRegs))
+      return MCRegister();
+
     // When NewVRegs is not empty, we may have made decisions such as evicting
     // a virtual register, go with the earlier decisions and use the physical
     // register.
