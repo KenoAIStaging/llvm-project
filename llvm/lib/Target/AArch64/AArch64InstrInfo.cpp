@@ -688,6 +688,35 @@ bool AArch64InstrInfo::analyzeBranchPredicate(MachineBasicBlock &MBB,
   }
 }
 
+/// Return true if all definitions of \p Reg set it to either 0 or 1.
+static bool isBooleanReg(Register Reg, const MachineRegisterInfo &MRI) {
+  // Limit the compile time spent on registers with many definitions.
+  unsigned NumDefs = 0;
+  for (const MachineOperand &MO : MRI.def_operands(Reg)) {
+    const MachineInstr &MI = *MO.getParent();
+    if (++NumDefs > 4 || MO.getSubReg() || MI.getOperand(0).getReg() != Reg)
+      return false;
+    switch (MI.getOpcode()) {
+    default:
+      return false;
+    case AArch64::COPY:
+      if (MI.getOperand(1).getReg() != AArch64::WZR)
+        return false;
+      break;
+    case AArch64::MOVi32imm:
+      if (!MI.getOperand(1).isImm() || !isUInt<1>(MI.getOperand(1).getImm()))
+        return false;
+      break;
+    case AArch64::CSINCWr:
+      if (MI.getOperand(1).getReg() != AArch64::WZR ||
+          MI.getOperand(2).getReg() != AArch64::WZR)
+        return false;
+      break;
+    }
+  }
+  return NumDefs != 0;
+}
+
 std::optional<int64_t>
 AArch64InstrInfo::getConstantRegValueOnEdge(MachineBasicBlock &Pred,
                                             const MachineBasicBlock &Succ,
@@ -714,26 +743,66 @@ AArch64InstrInfo::getConstantRegValueOnEdge(MachineBasicBlock &Pred,
   if (Cond[0].getImm() == -1) {
     // Folded compare-and-branch.
     unsigned Opc = Cond[1].getImm();
-    bool IsCBZ = Opc == AArch64::CBZW || Opc == AArch64::CBZX;
-    bool IsCBNZ = Opc == AArch64::CBNZW || Opc == AArch64::CBNZX;
-    if ((IsCBZ || IsCBNZ) && &Succ == (IsCBZ ? TBB : FBB) && IsReg(Cond[2]))
+    bool IsTB = false, IsZero = &Succ == TBB;
+    switch (Opc) {
+    default:
+      return std::nullopt;
+    case AArch64::CBZW:
+    case AArch64::CBZX:
+      break;
+    case AArch64::CBNZW:
+    case AArch64::CBNZX:
+      IsZero = !IsZero;
+      break;
+    case AArch64::TBZW:
+      IsTB = true;
+      break;
+    case AArch64::TBNZW:
+      IsTB = true;
+      IsZero = !IsZero;
+      break;
+    }
+    if (!IsReg(Cond[2]) || (IsTB && Cond[3].getImm() != 0))
+      return std::nullopt;
+    if (IsZero && !IsTB)
       return 0;
-    return std::nullopt;
+    // If only the low bit is tested, or if the register is not zero, the value
+    // is only known if there is just one other possible value.
+    if (Is64Bit || !isBooleanReg(Reg, Pred.getParent()->getRegInfo()))
+      return std::nullopt;
+    return IsZero ? 0 : 1;
   }
 
+  // Get the condition that is true on the edge.
   auto CC = (AArch64CC::CondCode)Cond[0].getImm();
-  if ((CC != AArch64CC::EQ && CC != AArch64CC::NE) ||
-      &Succ != (CC == AArch64CC::EQ ? TBB : FBB))
-    return std::nullopt;
+  if (&Succ != TBB)
+    CC = AArch64CC::getInvertedCondCode(CC);
 
   // Find the instruction that sets the flags. The register must not change
   // between it and the branch.
   for (MachineInstr &MI : reverse(Pred)) {
     if (!MI.modifiesRegister(AArch64::NZCV, &getRegisterInfo())) {
-      if (MI.modifiesRegister(Reg, /*TRI=*/nullptr))
-        return std::nullopt;
-      continue;
+      if (!MI.modifiesRegister(Reg, /*TRI=*/nullptr))
+        continue;
+      // The register can be set based on the same flags that the branch uses.
+      if ((MI.getOpcode() == AArch64::CSINCWr ||
+           MI.getOpcode() == AArch64::CSINCXr) &&
+          IsReg(MI.getOperand(0)) &&
+          (MI.getOperand(1).getReg() == AArch64::WZR ||
+           MI.getOperand(1).getReg() == AArch64::XZR) &&
+          MI.getOperand(2).getReg() == MI.getOperand(1).getReg()) {
+        auto ZeroCC = (AArch64CC::CondCode)MI.getOperand(3).getImm();
+        if (ZeroCC == CC)
+          return 0;
+        if (ZeroCC == AArch64CC::getInvertedCondCode(CC))
+          return 1;
+      }
+      return std::nullopt;
     }
+
+    // Otherwise, only an equality comparison implies a value.
+    if (CC != AArch64CC::EQ)
+      return std::nullopt;
 
     bool IsAdd = false;
     switch (MI.getOpcode()) {

@@ -5244,14 +5244,31 @@ inline static bool isDefConvertible(const MachineInstr &MI, bool &NoSignFlag,
   }
 }
 
+/// Return true if all definitions of \p Reg set it to either 0 or 1.
+static bool isBooleanReg(Register Reg, const MachineRegisterInfo &MRI) {
+  // Limit the compile time spent on registers with many definitions.
+  unsigned NumDefs = 0;
+  for (const MachineOperand &MO : MRI.def_operands(Reg)) {
+    const MachineInstr &MI = *MO.getParent();
+    if (++NumDefs > 4 || MO.getSubReg())
+      return false;
+    if (MI.getOpcode() != X86::SETCCr &&
+        !(MI.getOpcode() == X86::MOV8ri && MI.getOperand(1).isImm() &&
+          isUInt<1>(MI.getOperand(1).getImm())))
+      return false;
+  }
+  return NumDefs != 0;
+}
+
 std::optional<int64_t>
 X86InstrInfo::getConstantRegValueOnEdge(MachineBasicBlock &Pred,
                                         const MachineBasicBlock &Succ,
                                         Register Reg) const {
-  const TargetRegisterClass *RC =
-      Pred.getParent()->getRegInfo().getRegClass(Reg);
+  const MachineRegisterInfo &MRI = Pred.getParent()->getRegInfo();
+  const TargetRegisterClass *RC = MRI.getRegClass(Reg);
   if (!X86::GR64RegClass.hasSubClassEq(RC) &&
-      !X86::GR32RegClass.hasSubClassEq(RC))
+      !X86::GR32RegClass.hasSubClassEq(RC) &&
+      !X86::GR8RegClass.hasSubClassEq(RC))
     return std::nullopt;
 
   MachineBasicBlock *TBB = nullptr, *FBB = nullptr;
@@ -5261,10 +5278,13 @@ X86InstrInfo::getConstantRegValueOnEdge(MachineBasicBlock &Pred,
     return std::nullopt;
   if (!FBB)
     FBB = Pred.getNextNode();
-  int64_t CC = Cond[0].getImm();
-  if (TBB == FBB || (CC != X86::COND_E && CC != X86::COND_NE) ||
-      &Succ != (CC == X86::COND_E ? TBB : FBB))
+  if (TBB == FBB)
     return std::nullopt;
+
+  // Get the condition that is true on the edge.
+  auto CC = (X86::CondCode)Cond[0].getImm();
+  if (&Succ != TBB)
+    CC = X86::GetOppositeBranchCondition(CC);
 
   auto IsReg = [&](const MachineOperand &MO) {
     return MO.isReg() && MO.getReg() == Reg && !MO.getSubReg();
@@ -5274,16 +5294,40 @@ X86InstrInfo::getConstantRegValueOnEdge(MachineBasicBlock &Pred,
   // between it and the branch.
   for (MachineInstr &MI : reverse(Pred)) {
     if (!MI.modifiesRegister(X86::EFLAGS, &getRegisterInfo())) {
-      if (MI.modifiesRegister(Reg, /*TRI=*/nullptr))
-        return std::nullopt;
-      continue;
+      if (!MI.modifiesRegister(Reg, /*TRI=*/nullptr))
+        continue;
+      // The register can be set based on the same flags that the branch uses.
+      if (MI.getOpcode() == X86::SETCCr && IsReg(MI.getOperand(0))) {
+        auto SetCC = (X86::CondCode)MI.getOperand(1).getImm();
+        if (SetCC == CC)
+          return 1;
+        if (SetCC == X86::GetOppositeBranchCondition(CC))
+          return 0;
+      }
+      return std::nullopt;
     }
 
-    switch (MI.getOpcode()) {
-    case X86::TEST32rr:
-    case X86::TEST64rr:
-      if (IsReg(MI.getOperand(0)) && IsReg(MI.getOperand(1)))
-        return 0;
+    unsigned Opc = MI.getOpcode();
+    bool IsTestReg =
+        (Opc == X86::TEST8rr || Opc == X86::TEST32rr || Opc == X86::TEST64rr) &&
+        IsReg(MI.getOperand(0)) && IsReg(MI.getOperand(1));
+    bool IsTestBit = Opc == X86::TEST8ri && IsReg(MI.getOperand(0)) &&
+                     MI.getOperand(1).isImm() && MI.getOperand(1).getImm() == 1;
+    // If the register is either 0 or 1, both outcomes of a test imply a value.
+    if ((IsTestReg || IsTestBit) && (CC == X86::COND_E || CC == X86::COND_NE) &&
+        isBooleanReg(Reg, MRI))
+      return CC == X86::COND_E ? 0 : 1;
+
+    // Otherwise, only an equality comparison implies a value.
+    if (CC != X86::COND_E)
+      return std::nullopt;
+    if (IsTestReg)
+      return 0;
+
+    switch (Opc) {
+    case X86::CMP8ri:
+      if (IsReg(MI.getOperand(0)) && MI.getOperand(1).isImm())
+        return SignExtend64<8>(MI.getOperand(1).getImm());
       return std::nullopt;
     case X86::CMP32ri:
     case X86::CMP64ri32:
@@ -5311,7 +5355,9 @@ MachineInstr *X86InstrInfo::materializeConstant(MachineBasicBlock &MBB,
   const TargetRegisterClass *RC =
       MBB.getParent()->getRegInfo().getRegClass(Reg);
   unsigned Opc = X86::MOV32ri;
-  if (X86::GR64RegClass.hasSubClassEq(RC))
+  if (X86::GR8RegClass.hasSubClassEq(RC))
+    Opc = X86::MOV8ri;
+  else if (X86::GR64RegClass.hasSubClassEq(RC))
     Opc = isUInt<32>(Value) ? X86::MOV32ri64 : X86::MOV64ri32;
   return BuildMI(MBB, I, DebugLoc(), get(Opc), Reg).addImm(Value);
 }

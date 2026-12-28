@@ -2446,6 +2446,14 @@ bool RAGreedy::trySplitAtKnownConstants(const LiveInterval &VirtReg,
       VirtReg.hasSubRanges() || LIS->intervalIsInOneMBB(VirtReg))
     return false;
 
+  // Leave values that can be rematerialized anyway to the regular heuristics.
+  if (VirtReg.containsOneValue() && !VirtReg.getValNumInfo(0)->isPHIDef()) {
+    MachineInstr *DefMI =
+        LIS->getInstructionFromIndex(VirtReg.getValNumInfo(0)->def);
+    if (DefMI && TII->isReMaterializable(*DefMI))
+      return false;
+  }
+
   // Find the calls that VirtReg is live across. Its value has to be known at
   // all of them, or it needs a callee-saved register or a stack slot anyway.
   ArrayRef<SlotIndex> RegMaskSlots = LIS->getRegMaskSlots();

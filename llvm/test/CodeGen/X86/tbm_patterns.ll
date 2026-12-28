@@ -1196,7 +1196,7 @@ define i32 @blcic32_branch(i32 %x) nounwind {
 ; CHECK-NEXT:  .LBB91_1:
 ; CHECK-NEXT:    pushq %rax
 ; CHECK-NEXT:    callq bar@PLT
-; CHECK-NEXT:    movl $0, %eax
+; CHECK-NEXT:    xorl %eax, %eax
 ; CHECK-NEXT:    addq $8, %rsp
 ; CHECK-NEXT:    retq
   %tmp = xor i32 %x, -1
@@ -1220,7 +1220,7 @@ define i64 @blcic64_branch(i64 %x) nounwind {
 ; CHECK-NEXT:  .LBB92_1:
 ; CHECK-NEXT:    pushq %rax
 ; CHECK-NEXT:    callq bar@PLT
-; CHECK-NEXT:    movl $0, %eax
+; CHECK-NEXT:    xorl %eax, %eax
 ; CHECK-NEXT:    addq $8, %rsp
 ; CHECK-NEXT:    retq
   %tmp = xor i64 %x, -1
@@ -1244,7 +1244,7 @@ define i32 @tzmsk32_branch(i32 %x) nounwind {
 ; CHECK-NEXT:  .LBB93_1:
 ; CHECK-NEXT:    pushq %rax
 ; CHECK-NEXT:    callq bar@PLT
-; CHECK-NEXT:    movl $0, %eax
+; CHECK-NEXT:    xorl %eax, %eax
 ; CHECK-NEXT:    addq $8, %rsp
 ; CHECK-NEXT:    retq
   %tmp = xor i32 %x, -1
@@ -1268,7 +1268,7 @@ define i64 @tzmsk64_branch(i64 %x) nounwind {
 ; CHECK-NEXT:  .LBB94_1:
 ; CHECK-NEXT:    pushq %rax
 ; CHECK-NEXT:    callq bar@PLT
-; CHECK-NEXT:    movl $0, %eax
+; CHECK-NEXT:    xorl %eax, %eax
 ; CHECK-NEXT:    addq $8, %rsp
 ; CHECK-NEXT:    retq
   %tmp = xor i64 %x, -1
@@ -1292,7 +1292,7 @@ define i32 @blcfill32_branch(i32 %x) nounwind {
 ; CHECK-NEXT:  .LBB95_1:
 ; CHECK-NEXT:    pushq %rax
 ; CHECK-NEXT:    callq bar@PLT
-; CHECK-NEXT:    movl $0, %eax
+; CHECK-NEXT:    xorl %eax, %eax
 ; CHECK-NEXT:    addq $8, %rsp
 ; CHECK-NEXT:    retq
   %tmp2 = add i32 %x, 1
@@ -1315,7 +1315,7 @@ define i64 @blcfill64_branch(i64 %x) nounwind {
 ; CHECK-NEXT:  .LBB96_1:
 ; CHECK-NEXT:    pushq %rax
 ; CHECK-NEXT:    callq bar@PLT
-; CHECK-NEXT:    movl $0, %eax
+; CHECK-NEXT:    xorl %eax, %eax
 ; CHECK-NEXT:    addq $8, %rsp
 ; CHECK-NEXT:    retq
   %tmp2 = add i64 %x, 1

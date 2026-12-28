@@ -786,8 +786,9 @@ public:
 
   /// If control flow can only go from \p Pred to \p Succ if the virtual
   /// register \p Reg holds a certain constant at the end of \p Pred, because of
-  /// an equality comparison, return that constant. This must only return
-  /// constants that can be passed to materializeConstant for \p Reg.
+  /// an equality comparison or because \p Reg is set to the branch condition,
+  /// return that constant. This must only return constants that can be passed
+  /// to materializeConstant for \p Reg.
   virtual std::optional<int64_t>
   getConstantRegValueOnEdge(MachineBasicBlock &Pred,
                             const MachineBasicBlock &Succ, Register Reg) const {
